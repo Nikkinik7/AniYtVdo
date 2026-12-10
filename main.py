@@ -38,43 +38,84 @@ def parse_mode_command(raw_text: str) -> tuple:
     return "AUTO", text
 
 
+def validate_general_scene_integrity(story_data: dict) -> dict:
+    """
+    ഏത് ടോപ്പിക്കിനും ബാധകമായ ജനറൽ പരിശോധന:
+    1. ഒരാൾ മാത്രമുള്ള സീനിൽ ഒരേ കഥാപാത്രത്തെ ഡ്യൂപ്ലിക്കേറ്റ് ആക്കാതെ solo_center ആക്കുന്നു.
+    2. സീനിൽ പറയുന്ന ആക്ഷൻ വികാരത്തിനൊത്ത് പൊരുത്തപ്പെടുത്തുന്നു.
+    3. അനാവശ്യ പ്രോപ്പുകൾ ഒഴിവാക്കുന്നു.
+    """
+    cast = story_data.setdefault("character_cast", {})
+    scenes = story_data.get("scenes", [])
+    for sc in scenes:
+        left_id = str(sc.get("left_char_id", "char_1")).strip()
+        right_id = str(sc.get("right_char_id", "none")).strip()
+        third_id = str(sc.get("third_char_id", "none")).strip()
+
+        if right_id == left_id:
+            sc["right_char_id"] = "none"
+            right_id = "none"
+        if third_id in (left_id, right_id):
+            sc["third_char_id"] = "none"
+            third_id = "none"
+
+        distinct = [c for c in (left_id, right_id, third_id) if c and c != "none" and c in cast]
+        if len(distinct) <= 1 and sc.get("framing") in ("two_shot", "group_walk"):
+            sc["framing"] = "solo_center"
+
+        act = str(sc.get("action", "talk_gesture")).strip()
+        if act in ("wave_hi", "pat_head", "namaste", "celebrate") and sc.get("emotion") == "neutral":
+            sc["emotion"] = "happy"
+
+        pspec = sc.get("prop_spec")
+        if not isinstance(pspec, dict) or str(pspec.get("name", "none")).lower() in ("", "none", "null"):
+            sc["prop_spec"] = {"name": "none", "shapes": []}
+            sc["prop_state"] = "none"
+
+    return story_data
+
+
 SCRIPT_SYSTEM_PROMPT = """
 You are an elite Malayalam YouTube Shorts storyteller, retention strategist, and universal 2D animation director.
 
-1. STRICT DURATION & DEPTH REQUIREMENT (~60 TO 75 SECONDS — NEVER SHORT 15s CLIPS!):
-   - Even if the user gives only a 1-line topic or short outline, you MUST expand it into a rich, emotional, or hilarious **12 to 15 scene** animated short film lasting **58 to 75 seconds** (~1 minute+).
-   - Each scene's `"text"` MUST be **16 to 26 Malayalam words** of vivid, engaging storytelling or snappy dialogue (total ~220–300 Malayalam words across all scenes).
+1. NATURAL PACING & TIGHT DURATION (~48 TO 62 SECONDS — ZERO PADDING OR DRAGGING):
+   - Structure the story into **9 to 11 crisp, tightly paced scenes**.
+   - Keep each scene's spoken `"text"` concise and natural (**9 to 14 Malayalam words** per scene, ~120–145 words total).
+   - Never stretch sentences or add filler words just to make the video longer. Every scene must match the exact duration of its spoken line.
 
 2. STORYTELLING MODE (`requested_mode`: "NARRATION" vs "DIALOGUE" vs "AUTO"):
    - If `requested_mode == "NARRATION"` (or `AUTO` for a story/topic):
      - Set `"story_mode": "NARRATION"`.
-     - Write every scene's `"text"` as immersive third-person Malayalam storytelling narration.
-     - Use rich cinematic framing variety across the 12–15 scenes:
-       - `"closeup_insert"`: Close-up inserts (`"insert_type": "alarm_phone"`, `"notebook_write"`, `"chat_screen"`, or `"custom_insert"`).
-       - `"solo_center"`: Solo character performing actions (`"walk"`, `"run"`, `"wake_up_bed"`, `"bathe_pond"`, `"namaste"`, `"apply_tilak"`, `"write_board"`, `"raise_hand"`, `"cook_stir"`, `"bend_pickup"`, `"show_item"`, `"celebrate"`).
-       - `"bench_group"`: 2 or 3 students/characters seated side-by-side at a wooden desk/bench (`"sit_bench"`, `"whisper_cover"`, `"eat_food"`, `"raise_hand"`).
-       - `"group_walk"`: 3 characters walking or running together in formation (`"walk"` or `"run"`).
-       - `"split_3"`: 3-panel split screen showing 3 friends in different places simultaneously.
-       - `"two_shot"`: Two characters interacting directly.
-   - If `requested_mode == "DIALOGUE"` (or `AUTO` for a dialogue script):
+     - Write clear, engaging third-person Malayalam narration describing the action as it unfolds visually.
+   - If `requested_mode == "DIALOGUE"` (or `AUTO` for a dialogue):
      - Set `"story_mode": "DIALOGUE"`.
-     - Characters speak directly with distinct `voice_role`s and lip-sync, combined with dynamic actions (`walk`, `run`, `sit_bench`, `write_board`, `raise_hand`, `whisper_cover`, `eat_food`, `namaste`, `bend_pickup`, `hold_item`, etc.).
+     - Write crisp, natural character dialogues with distinct `voice_role`s and expressive lip-sync.
 
-3. MANDATORY VIRAL HOOK & CTA AUDIT (NO EMOJIS IN ON-SCREEN TEXT):
-   - **Scene 1 (First 3-5 seconds — zero slow intro):**
-     - `verbal_hook`: Under 12 words in punchy spoken Malayalam (Mistake / Number / Result / Question / Secret).
-     - `text_hook`: Crisp on-screen Malayalam headline (max 8 words, **NO emojis**).
-     - `visual_hook`: High-interest opening visual (`closeup_insert`, `bench_group`, `whisper_cover`, `glitch`, etc.).
-   - **Middle Scenes:** Escalate emotion/comedy with varied camera framings (`solo_center`, `two_shot`, `bench_group`, `group_walk`, `closeup_insert`, `split_3`) and matching `sfx` (`"bell"`, `"alarm"`, `"pop"`, `"splash"`, `"chime"`, `"none"`).
-   - **Final Scene:** Deliver a memorable twist or heartwarming message + clear Subscribe & Comment prompt in spoken Malayalam AND `end_screen_text` (**NO emojis**).
+3. UNIVERSAL MULTI-CHARACTER & PHYSICAL ACTION RULES (FOR ANY TOPIC):
+   - **Rule A — Every Mentioned Character Must Appear Visually:** Whenever the story mentions a second or third person, animal, or group (e.g., friend, mother, father, teacher, shopkeeper, children, doctor, police, dog, bird), define each one as a separate entry (`char_2`, `char_3`...) in `character_cast` with appropriate age, gender, attire, and scale, and place them in `right_char_id` / `third_char_id` using `"framing": "two_shot"`, `"bench_group"`, or `"group_walk"`.
+   - **Rule B — Never Duplicate the Same Character:** Never put the same character ID in both `left_char_id` and `right_char_id`. If a character is alone in a scene, use `"framing": "solo_center"` and `"right_char_id": "none"`.
+   - **Rule C — Expressive Actions & Facial Emotions:** Every scene MUST have a specific physical action and matching facial emotion (`happy`, `laughing`, `surprised`, `sad`, `angry`, `scared`, `neutral`):
+     - Greeting / waving: `"action": "wave_hi"`, `"emotion": "happy"`
+     - Affectionately patting someone's head: `"action": "pat_head"`, `"emotion": "happy"`
+     - Respectful greeting / prayer (`namaste`): `"action": "namaste"`, `"emotion": "happy"`
+     - Walking / running: `"action": "walk"` or `"run"`
+     - Sitting at desk / bench: `"action": "sit_bench"`, `"whisper_cover"`, `"raise_hand"`, `"eat_food"`
+     - Writing on board: `"action": "write_board"`
+     - Waking up / bathing / cooking: `"wake_up_bed"`, `"bathe_pond"`, `"apply_tilak"`, `"cook_stir"`, `"taste_spicy"`
+     - Object interactions: `"bend_pickup"`, `"point_ground"`, `"show_item"`, `"hold_item"`, `"give_item"`, `"pocket_pull"`
+     - Reactions: `"head_in_hands"`, `"think"`, `"celebrate"`, `"glitch"`, `"talk_gesture"`
+   - **Rule D — Brief Close-up Inserts (`closeup_insert`):** Use `"framing": "closeup_insert"` ONLY for brief visual beats (alarm screen, handwritten note, phone chat) so the story immediately cuts back to character action.
 
-4. UNIVERSAL CHARACTERS, ANIMALS, OBJECTS & ENVIRONMENTS:
-   - `entity_kind`: `"human"`, `"robot"`, or `"animal"`.
-   - Human attributes: `gender`, `age_group` (`"child"`, `"adult"`, `"elderly"`), `skin_rgb`, `hair_rgb`, `hair_style` (`"wavy"`, `"curly"`, `"side_part"`, `"short"`, `"long"`, `"braids"`, `"bun"`, `"bald"`), `shirt_rgb`, `bottom_type` (`"pants"`, `"mundu"`, `"saree"`, `"skirt"`, `"robe"`), `bottom_rgb`, `shawl` (`"none"`, `"black_thorthu"`, `"saffron_shawl"`, `"white_thorthu"`), `mala` (`"none"`, `"rudraksha"`, `"tulsi"`), `tilak` (`"none"`, `"bhasmam_chandanam"`, `"chandanam"`, `"kumkum"`), `beard` (`"none"`, `"short_beard"`, `"stubble"`), `footwear` (`"shoes"`, `"barefoot"`), `headgear` (`"none"`, `"police_cap"`, `"crown"`), `accessory` (`"none"`, `"glasses"`, `"school_bag"`, `"mustache"`).
-   - Preset `setting_name` values (plus custom `bg_shapes`): `"classroom"`, `"school_ground"`, `"bedroom_dawn"`, `"dawn_path"`, `"temple_pond"`, `"kerala_temple"`, `"tea_shop"`, `"village_road"`, `"kitchen"`, `"fish_market"`, `"hospital"`, `"beach"`, `"forest"`, `"bus_rain"`, `"night_sky"`.
-   - Any object in `prop_spec` (`name` + custom `shapes` vector primitives on `[-45..45]` grid) and `prop_state` (`"none"`, `"ground"`, `"speaker_hand"`, `"pocket_to_hand"`, `"center_table"`, `"transfer"`).
+4. MANDATORY VIRAL HOOK & CTA AUDIT (ZERO EMOJIS IN ON-SCREEN TEXT):
+   - **Scene 1 (First 3–5 seconds):** Punchy `verbal_hook` (<12 words) + top `text_hook` (<=8 words, **NO emojis**) + compelling opening visual.
+   - **Final Scene:** Satisfying twist/takeaway + spoken Subscribe & Comment CTA + `end_screen_text` (**NO emojis**).
 
-Return STRICT JSON with this exact schema:
+Allowed entity_kind: "human", "robot", "animal".
+Allowed framings: "solo_center", "two_shot", "bench_group", "group_walk", "closeup_insert", "split_3".
+Allowed actions: "idle", "wave_hi", "pat_head", "namaste", "walk", "run", "sit_bench", "write_board", "raise_hand", "whisper_cover", "eat_food", "wake_up_bed", "bathe_pond", "apply_tilak", "cook_stir", "taste_spicy", "bend_pickup", "point_ground", "show_item", "hold_item", "give_item", "pocket_pull", "head_in_hands", "think", "celebrate", "talk_gesture".
+Allowed preset setting_name values (plus custom bg_shapes): "classroom", "school_ground", "bedroom_dawn", "dawn_path", "temple_pond", "kerala_temple", "tea_shop", "village_road", "kitchen", "fish_market", "hospital", "beach", "forest", "bus_rain", "night_sky".
+
+Return STRICT JSON with this schema:
 {
   "story_mode": "NARRATION",
   "hook_audit": {
@@ -82,7 +123,7 @@ Return STRICT JSON with this exact schema:
     "verbal_hook": "Exact <12-word opening hook spoken in Scene 1",
     "text_hook": "Exact <=8-word top screen hook banner (NO emojis)",
     "visual_hook": "Opening visual hook description",
-    "modification_note": "Short Malayalam summary of mode, hooks & duration plan"
+    "modification_note": "Short Malayalam summary"
   },
   "yt_title": "Catchy Malayalam + English SEO Title with #shorts (max 90 chars)",
   "yt_description": "Engaging Malayalam summary + comment question + hashtags (#MalayalamAnimation #KeralaStories #MalayalamShorts #2DAnimation)",
@@ -90,36 +131,35 @@ Return STRICT JSON with this exact schema:
   "end_screen_text": "Short punchy Malayalam closing question (max 50 chars, NO emojis)",
   "character_cast": {
     "char_1": {
-      "name": "അപ്പു",
+      "name": "രാഹുൽ",
       "entity_kind": "human",
       "gender": "male",
-      "age_group": "child",
+      "age_group": "adult",
       "voice_role": "boy",
-      "skin_rgb": [236, 184, 148],
+      "skin_rgb": [234, 180, 146],
       "hair_rgb": [26, 24, 32],
       "hair_style": "side_part",
-      "shirt_rgb": [147, 197, 253],
+      "shirt_rgb": [46, 125, 238],
       "bottom_type": "pants",
-      "bottom_rgb": [30, 58, 138],
-      "scale": 0.96
+      "bottom_rgb": [36, 52, 84],
+      "scale": 1.0
     }
   },
   "scenes": [
     {
-      "framing": "bench_group",
+      "framing": "solo_center",
       "left_char_id": "char_1",
-      "right_char_id": "char_2",
-      "third_char_id": "char_3",
+      "right_char_id": "none",
+      "third_char_id": "none",
       "speaker_id": "char_1",
-      "emotion": "laughing",
+      "emotion": "surprised",
       "shot": "full_body",
-      "action": "whisper_cover",
+      "action": "hold_item",
       "sfx": "pop",
-      "nostalgia": false,
-      "prop_state": "center_table",
-      "prop_spec": {"name": "notebook", "shapes": []},
-      "bg_spec": {"setting_name": "classroom"},
-      "text": "ക്ലാസ്സിലെ അവസാന ബെഞ്ചിൽ ഇരിക്കുന്ന അപ്പുവിനും കൂട്ടുകാർക്കും പഠനത്തേക്കാൾ വലിയൊരു ജോലി ഉണ്ടായിരുന്നു, ടീച്ചർ കാണാതെ തമാശ പറയുക."
+      "prop_state": "speaker_hand",
+      "prop_spec": {"name": "none", "shapes": []},
+      "bg_spec": {"setting_name": "village_road"},
+      "text": "ഒരൊറ്റ ദിവസം കൊണ്ട് ജീവിതം മാറ്റിമറിച്ച ആ അപ്രതീക്ഷിത സംഭവം!"
     }
   ]
 }
@@ -142,37 +182,23 @@ def main():
 
     try:
         router = GeminiMultiRouter()
-        send_telegram(f"🔍 മോഡ്: {requested_mode} | ഏകദേശം 1 മിനിറ്റ് ദൈർഘ്യമുള്ള വിശദമായ സീനുകളും Viral Hooks-ഉം തയ്യാറാക്കുന്നു...")
+        send_telegram(f"🔍 മോഡ്: {requested_mode} | സീനുകളും കഥാപാത്രങ്ങളും ആക്ഷനുകളും തയ്യാറാക്കുന്നു...")
 
         story_data = router.generate_json(
             prompt=(
                 f"requested_mode = {requested_mode}\n"
-                "Generate a rich, detailed 12-to-15 scene animated story JSON lasting 60 to 75 seconds total. "
-                "Include varied framings (solo_center, two_shot, bench_group, group_walk, closeup_insert, split_3), "
-                "expressive actions, matching environments/objects, SFX cues, Opening Triple Hook, and Final CTA:\n\n"
+                "Create a tightly paced 9-to-11 scene animated short JSON (~50-60 seconds total, "
+                "9-14 Malayalam words per scene, zero filler). Define every character/animal/group "
+                "mentioned in the story as distinct entries in character_cast and match exact actions "
+                "(wave_hi, pat_head, namaste, walk, run, sit_bench, etc.) and facial emotions:\n\n"
                 f"{cleaned_script}"
             ),
             system_instruction=SCRIPT_SYSTEM_PROMPT,
         )
 
+        story_data = validate_general_scene_integrity(story_data)
+
         scenes = story_data.get("scenes", [])
-        total_words = sum(len(str(s.get("text", "")).split()) for s in scenes)
-
-        # Auto-expand if Gemini generated too few scenes/words (< 10 scenes or < 140 words)
-        if len(scenes) < 10 or total_words < 140:
-            print(f"[Pipeline] Expanding short script ({len(scenes)} scenes, {total_words} words) to full 60-75s duration...")
-            story_data = router.generate_json(
-                prompt=(
-                    f"requested_mode = {requested_mode}\n"
-                    "The previous draft was too short! Expand this story into 13 to 15 detailed scenes "
-                    "(220 to 290 Malayalam words total, ~65 seconds) with rich visual actions, group scenes, "
-                    "close-up inserts, suspense buildup, emotional twist, Opening Hook, and Final Subscribe CTA:\n\n"
-                    f"Original Input:\n{cleaned_script}\n\nPrevious Draft JSON:\n{json.dumps(story_data, ensure_ascii=False)}"
-                ),
-                system_instruction=SCRIPT_SYSTEM_PROMPT,
-            )
-            scenes = story_data.get("scenes", [])
-
         if not scenes:
             raise RuntimeError("Gemini returned empty scenes list.")
 
@@ -183,13 +209,12 @@ def main():
         verbal_hook = audit.get("verbal_hook", scenes[0].get("text", "")).strip()
 
         send_telegram(
-            f"✅ Mode: {final_mode} | സീനുകളുടെ എണ്ണം: {len(scenes)} (~1 മിനിറ്റ്)\n"
-            f"🎯 Hook Type: {audit.get('hook_type_used', 'Story Hook')}\n"
-            f"🗣️ Opening Hook: {verbal_hook}\n"
+            f"✅ Mode: {final_mode} | സീനുകൾ: {len(scenes)} | കഥാപാത്രങ്ങൾ: {len(cast)}\n"
+            f"🎯 Hook: {verbal_hook}\n"
             f"📺 Top Banner: {text_hook}"
         )
 
-        print(f"[Pipeline] Mode={final_mode} | Total scenes={len(scenes)}")
+        print(f"[Pipeline] Mode={final_mode} | Scenes={len(scenes)} | Cast={list(cast.keys())}")
         total_audio_sec = 0.0
         for idx, sc in enumerate(scenes):
             wav_path = os.path.join(temp_dir, f"line_{idx:02d}.wav")
@@ -211,10 +236,10 @@ def main():
             total_audio_sec += dur
             print(
                 f"[Scene {idx + 1}/{len(scenes)}] framing={sc.get('framing')} | "
-                f"action={sc.get('action')} | bg={(sc.get('bg_spec') or {}).get('setting_name')}: {dur:.2f}s"
+                f"right={sc.get('right_char_id')} | action={sc.get('action')}: {dur:.2f}s"
             )
 
-        send_telegram(f"🎨 ശബ്ദം റെഡിയായി (ആകെ ദൈർഘ്യം: {total_audio_sec:.1f} സെക്കൻഡ്)! 2D ആനിമേഷൻ വീഡിയോ റെൻഡർ ചെയ്യുന്നു...")
+        send_telegram(f"🎨 ശബ്ദം റെഡിയായി (ദൈർഘ്യം: {total_audio_sec:.1f} സെക്കൻഡ്)! 2D ആനിമേഷൻ റെൻഡർ ചെയ്യുന്നു...")
         render_cartoon_video(
             scenes=scenes,
             temp_dir=temp_dir,
