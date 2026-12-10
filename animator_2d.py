@@ -1,4 +1,5 @@
 import os
+import re
 import math
 import wave
 import textwrap
@@ -18,8 +19,15 @@ FONT_PATHS = [
 ]
 
 
+def strip_unsupported_glyphs(text: str) -> str:
+    """NotoSansMalayalam ഫോണ്ടിൽ ബോക്സ് ([] tofu) ആയി വരുന്ന ഇമോജികൾ നീക്കം ചെയ്യുന്നു"""
+    if not text:
+        return ""
+    cleaned = re.sub(r"[\U00010000-\U0010FFFF\u2600-\u27BF\uFE0F]", "", str(text))
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def safe_rgb(val, default=(120, 140, 180)) -> tuple:
-    """ഏത് RGB ലിസ്റ്റും സുരക്ഷിതമായി (R, G, B) ടപ്പിൾ ആക്കുന്നു"""
     if isinstance(val, (list, tuple)) and len(val) >= 3:
         try:
             r = max(0, min(255, int(val[0])))
@@ -91,14 +99,10 @@ def render_vector_primitives(
     default_outline=(28, 25, 36, 255),
     outline_width: int = 4,
 ):
-    """
-    Gemini നൽകുന്ന 2D Vector Shape Recipe (ellipse, rect, polygon, line, arc)
-    സുരക്ഷിതമായി വരയ്ക്കുന്നു (കൃത്യമായ bounding box normalization-ഓടെ).
-    """
     if not isinstance(shapes, list):
         return
 
-    for sh in shapes[:18]:
+    for sh in shapes[:22]:
         if not isinstance(sh, dict):
             continue
         stype = str(sh.get("type", "ellipse")).lower().strip()
@@ -167,21 +171,58 @@ def render_vector_primitives(
             continue
 
 
+def draw_coconut_tree(draw: ImageDraw.ImageDraw, base_x: int, base_y: int, trunk_h: int, dark_mode: bool = False):
+    trunk_c = (42, 34, 32) if dark_mode else (112, 74, 46)
+    leaf_c = (16, 46, 36) if dark_mode else (34, 128, 56)
+    top_x = base_x + int(trunk_h * 0.08)
+    top_y = base_y - trunk_h
+    draw.line([(base_x, base_y), (top_x, top_y)], fill=trunk_c, width=22)
+    for ang in (-150, -115, -65, -30, 15, 165):
+        rad = math.radians(ang)
+        ex = top_x + int(math.cos(rad) * 145)
+        ey = top_y + int(math.sin(rad) * 95) + 25
+        draw.line([(top_x, top_y), (ex, ey)], fill=leaf_c, width=16)
+
+
 def create_dynamic_background(bg_spec: dict) -> Image.Image:
     """
-    ഏത് ലൊക്കേഷനും (കാട്, കടൽത്തീരം, ആശുപത്രി, പോലീസ് സ്റ്റേഷൻ, അമ്പലം, മാർക്കറ്റ്, വീട്, ബസ്...)
-    Gemini നൽകുന്ന bg_spec അനുസരിച്ച് തത്സമയം 2D പശ്ചാത്തലം നിർമ്മിക്കുന്നു.
+    Universal Rich 2D Environments:
+    classroom (with Malayalam chart, clock, blackboard, barred sunlit windows),
+    school_ground, bedroom_dawn, dawn_path, temple_pond, kerala_temple, tea_shop,
+    village_road, kitchen, fish_market, hospital, beach, forest, bus_rain, night_sky + custom bg_shapes.
     """
     bw, bh = 1280, 2240
     if not isinstance(bg_spec, dict):
         bg_spec = {}
 
-    top_c = safe_rgb(bg_spec.get("sky_top_rgb"), (116, 196, 248))
-    mid_c = safe_rgb(bg_spec.get("sky_bottom_rgb"), (224, 242, 255))
-    ground_c = safe_rgb(bg_spec.get("ground_rgb"), (96, 165, 86))
+    setting = str(bg_spec.get("setting_name", "village_road")).lower().strip()
+    is_dark = any(k in setting for k in ("dawn", "night", "dark", "evening"))
+
+    preset_palettes = {
+        "classroom": ((248, 240, 218), (232, 218, 188), (156, 108, 72)),
+        "school_ground": ((112, 198, 248), (218, 242, 255), (216, 178, 118)),
+        "bedroom_dawn": ((24, 32, 62), (48, 62, 102), (92, 64, 46)),
+        "dawn_path": ((18, 28, 64), (44, 68, 118), (34, 58, 44)),
+        "temple_pond": ((34, 58, 108), (94, 146, 198), (32, 118, 178)),
+        "kerala_temple": ((253, 224, 168), (254, 243, 199), (168, 126, 84)),
+        "tea_shop": ((147, 197, 253), (224, 242, 254), (138, 96, 62)),
+        "village_road": ((104, 192, 248), (218, 242, 255), (84, 158, 74)),
+        "kitchen": ((254, 246, 228), (236, 220, 192), (164, 114, 74)),
+        "fish_market": ((96, 188, 246), (208, 238, 255), (112, 120, 130)),
+        "hospital": ((224, 242, 254), (241, 245, 249), (203, 213, 225)),
+        "beach": ((56, 189, 248), (186, 230, 253), (245, 215, 148)),
+        "forest": ((110, 214, 148), (187, 247, 208), (34, 126, 52)),
+        "bus_rain": ((72, 92, 118), (128, 148, 172), (58, 72, 88)),
+        "night_sky": ((16, 22, 54), (42, 56, 108), (22, 40, 36)),
+    }
+    def_top, def_mid, def_gnd = preset_palettes.get(setting, ((116, 196, 248), (224, 242, 255), (96, 165, 86)))
+
+    top_c = safe_rgb(bg_spec.get("sky_top_rgb"), def_top)
+    mid_c = safe_rgb(bg_spec.get("sky_bottom_rgb"), def_mid)
+    ground_c = safe_rgb(bg_spec.get("ground_rgb"), def_gnd)
     floor_style = str(bg_spec.get("floor_style", "plain")).lower().strip()
-    horizon_ratio = float(bg_spec.get("horizon_ratio", 0.62))
-    horizon_ratio = max(0.50, min(0.72, horizon_ratio))
+    horizon_ratio = float(bg_spec.get("horizon_ratio", 0.60))
+    horizon_ratio = max(0.50, min(0.68, horizon_ratio))
 
     img = Image.new("RGB", (bw, bh), top_c)
     draw = ImageDraw.Draw(img)
@@ -194,55 +235,301 @@ def create_dynamic_background(bg_spec: dict) -> Image.Image:
         b = int(top_c[2] * (1 - t) + mid_c[2] * t)
         draw.line([(0, y), (bw, y)], fill=(r, g, b))
 
-    # തറ / നിലം (Ground / Floor)
-    draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
-    draw.line([(0, horizon_y), (bw, horizon_y)], fill=(45, 55, 48), width=6)
+    if "classroom" in setting:
+        # Kerala Classroom: Tiled roof rafters, barred windows with green palms outside,
+        # wall clock, Malayalam alphabet chart & green blackboard!
+        draw.rectangle([0, 0, bw, 195], fill=(116, 68, 38))
+        for rx in range(60, bw, 180):
+            draw.line([(rx, 0), (rx, 195)], fill=(78, 44, 24), width=14)
+        # Left & Right barred windows showing lush green outside
+        for wx1 in (110, 850):
+            wx2 = wx1 + 310
+            draw.rounded_rectangle([wx1, 310, wx2, 740], radius=14, fill=(134, 214, 128), outline=(108, 64, 36), width=16)
+            draw.ellipse([wx1 + 30, 390, wx1 + 210, 560], fill=(74, 168, 72))
+            for bx in range(wx1 + 55, wx2, 55):
+                draw.line([(bx, 310), (bx, 740)], fill=(78, 48, 28), width=8)
+            for by in (450, 595):
+                draw.line([(wx1, by), (wx2, by)], fill=(78, 48, 28), width=8)
+        # Wall Clock at top center
+        draw.ellipse([575, 225, 705, 355], fill=(255, 255, 255), outline=(64, 44, 32), width=10)
+        draw.line([(640, 290), (640, 248)], fill=(30, 41, 59), width=6)
+        draw.line([(640, 290), (675, 290)], fill=(220, 38, 38), width=5)
+        # Green Blackboard in center
+        draw.rounded_rectangle([440, 385, 840, 745], radius=16, fill=(32, 78, 58), outline=(112, 68, 38), width=16)
+        # Chalk math equation "12 + 5 = 17"
+        f_chalk = load_malayalam_font(44)
+        draw.text((640, 510), "12 + 5 = 17", font=f_chalk, fill=(248, 250, 252), anchor="mm")
+        draw.line([(500, 610), (780, 610)], fill=(253, 224, 71), width=5)
+        # Floor
+        draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
+        draw.line([(0, horizon_y), (bw, horizon_y)], fill=(88, 56, 36), width=8)
 
-    if floor_style == "road":
-        draw.polygon([(400, horizon_y), (880, horizon_y), (1230, bh), (50, bh)], fill=(86, 92, 102))
-        for ry in range(horizon_y + 70, bh, 190):
-            draw.rectangle([bw // 2 - 12, ry, bw // 2 + 12, ry + 85], fill=(250, 204, 21))
-    elif floor_style == "tiles":
-        tile_line = blend_rgb(ground_c, (0, 0, 0), 0.14)[:3]
-        for ty in range(horizon_y + 80, bh, 110):
-            draw.line([(0, ty), (bw, ty)], fill=tile_line, width=4)
-        for tx in range(0, bw, 160):
-            draw.line([(tx, horizon_y), (tx, bh)], fill=tile_line, width=4)
-    elif floor_style == "water_shore":
-        # കടൽ / പുഴ തിരമാലകൾ
-        water_c = (37, 150, 225)
-        draw.rectangle([0, horizon_y, bw, horizon_y + 240], fill=water_c)
-        for wy in range(horizon_y + 40, horizon_y + 230, 55):
-            draw.line([(40, wy), (bw - 40, wy)], fill=(224, 242, 254), width=6)
-    elif floor_style == "grass":
-        tuft_c = blend_rgb(ground_c, (20, 80, 20), 0.22)[:3]
-        rng = np.random.default_rng(19)
-        for _ in range(36):
-            gx = int(rng.integers(50, bw - 50))
-            gy = int(rng.integers(horizon_y + 30, bh - 60))
-            draw.line([(gx, gy), (gx - 12, gy - 22)], fill=tuft_c, width=5)
-            draw.line([(gx, gy), (gx + 12, gy - 20)], fill=tuft_c, width=5)
+    elif "school_ground" in setting or "playground" in setting:
+        # School building in background + coconut palms + sandy playground
+        draw_coconut_tree(draw, 160, horizon_y, 540, dark_mode=False)
+        draw_coconut_tree(draw, 1110, horizon_y, 500, dark_mode=False)
+        draw.rectangle([240, horizon_y - 310, 1040, horizon_y], fill=(254, 243, 199), outline=(120, 72, 40), width=10)
+        draw.polygon([(190, horizon_y - 305), (640, horizon_y - 470), (1090, horizon_y - 305)], fill=(180, 62, 38), outline=(92, 32, 18))
+        for wx in (330, 500, 720, 880):
+            draw.rectangle([wx, horizon_y - 210, wx + 75, horizon_y - 110], fill=(125, 211, 252), outline=(92, 54, 32), width=6)
+        draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
 
-    # Gemini നൽകിയ Scene Elements (0..100 normalized scene grid) വരയ്ക്കുന്നു
+    elif "bedroom" in setting:
+        draw.rounded_rectangle([150, 250, 560, 720], radius=18, fill=(15, 23, 54), outline=(92, 58, 34), width=18)
+        draw.ellipse([390, 310, 480, 400], fill=(254, 249, 195))
+        draw.ellipse([370, 295, 455, 385], fill=(15, 23, 54))
+        draw.line([355, 250, 355, 720], fill=(92, 58, 34), width=14)
+        draw.line([150, 485, 560, 485], fill=(92, 58, 34), width=14)
+        draw.ellipse([780, 310, 960, 490], fill=(248, 250, 252), outline=(71, 52, 38), width=12)
+        draw.line([(870, 400), (835, 435)], fill=(30, 41, 59), width=8)
+        draw.line([(870, 400), (870, 465)], fill=(220, 38, 38), width=6)
+        draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
+        draw.rounded_rectangle([140, 1140, 1140, 1680], radius=26, fill=(120, 74, 42), outline=(64, 38, 20), width=14)
+        draw.rounded_rectangle([180, 1210, 1100, 1620], radius=20, fill=(226, 232, 240))
+        draw.rounded_rectangle([210, 1230, 460, 1370], radius=24, fill=(255, 255, 255), outline=(148, 163, 184), width=6)
+        draw.rounded_rectangle([480, 1220, 1090, 1610], radius=18, fill=(59, 130, 246))
+
+    elif "pond" in setting or "kulam" in setting:
+        draw.ellipse([860, 210, 1020, 370], fill=(254, 249, 195))
+        draw.ellipse([825, 190, 980, 345], fill=top_c)
+        draw_coconut_tree(draw, 190, horizon_y, 520, dark_mode=True)
+        draw_coconut_tree(draw, 1080, horizon_y, 480, dark_mode=True)
+        draw.polygon([(520, horizon_y), (640, horizon_y - 210), (760, horizon_y)], fill=(45, 52, 72))
+        step_top = horizon_y
+        for st_i in range(4):
+            sy1 = step_top + st_i * 75
+            sy2 = sy1 + 75
+            shade = 135 - st_i * 14
+            draw.rectangle([0, sy1, bw, sy2], fill=(shade + 25, shade - 10, shade - 25), outline=(55, 42, 38), width=5)
+        water_y = step_top + 300
+        draw.rectangle([0, water_y, bw, bh], fill=(28, 116, 178))
+        for wy in range(water_y + 45, bh, 85):
+            for wx in range(80, bw - 120, 260):
+                draw.arc([wx, wy, wx + 180, wy + 28], start=10, end=170, fill=(147, 210, 252), width=5)
+
+    elif "temple" in setting or "ambalam" in setting:
+        draw.ellipse([920, 220, 1080, 380], fill=(253, 224, 71))
+        draw_coconut_tree(draw, 140, horizon_y, 540, dark_mode=False)
+        draw_coconut_tree(draw, 1140, horizon_y, 500, dark_mode=False)
+        draw.rectangle([280, horizon_y - 360, 1000, horizon_y], fill=(254, 243, 199), outline=(120, 72, 40), width=10)
+        draw.rectangle([540, horizon_y - 290, 740, horizon_y], fill=(69, 26, 3), outline=(217, 119, 6), width=10)
+        draw.ellipse([605, horizon_y - 210, 675, horizon_y - 120], fill=(254, 240, 138))
+        draw.polygon([(190, horizon_y - 350), (640, horizon_y - 610), (1090, horizon_y - 350)], fill=(180, 62, 38), outline=(92, 32, 18))
+        draw.polygon([(622, horizon_y - 610), (640, horizon_y - 690), (658, horizon_y - 610)], fill=(250, 204, 21), outline=(146, 64, 14))
+        for lx in (380, 900):
+            draw.line([(lx, horizon_y - 350), (lx, horizon_y - 230)], fill=(120, 72, 40), width=6)
+            draw.ellipse([lx - 22, horizon_y - 235, lx + 22, horizon_y - 205], fill=(250, 204, 21), outline=(146, 64, 14), width=4)
+            draw.ellipse([lx - 10, horizon_y - 255, lx + 10, horizon_y - 232], fill=(254, 240, 138))
+        draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
+        draw.line([(0, horizon_y), (bw, horizon_y)], fill=(92, 64, 42), width=8)
+
+    elif "tea" in setting or "chaya" in setting:
+        draw_coconut_tree(draw, 1140, horizon_y, 520, dark_mode=False)
+        draw.rectangle([120, horizon_y - 420, 920, horizon_y], fill=(254, 243, 199), outline=(120, 72, 40), width=10)
+        draw.polygon([(80, horizon_y - 410), (520, horizon_y - 590), (960, horizon_y - 410)], fill=(168, 68, 38), outline=(88, 34, 18))
+        for jx in (240, 360, 480, 600):
+            draw.rounded_rectangle([jx, horizon_y - 250, jx + 74, horizon_y - 140], radius=16, fill=(224, 242, 254), outline=(71, 85, 105), width=5)
+            draw.ellipse([jx + 12, horizon_y - 210, jx + 62, horizon_y - 155], fill=(245, 158, 11))
+        draw.rectangle([140, horizon_y - 140, 900, horizon_y], fill=(138, 86, 48), outline=(72, 42, 22), width=8)
+        draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
+
+    elif "dawn" in setting or "path" in setting:
+        draw.ellipse([860, 210, 1020, 370], fill=(254, 249, 195))
+        draw.ellipse([825, 190, 980, 345], fill=top_c)
+        draw_coconut_tree(draw, 180, horizon_y, 540, dark_mode=True)
+        draw_coconut_tree(draw, 1080, horizon_y, 500, dark_mode=True)
+        draw.ellipse([-180, horizon_y - 240, 680, horizon_y + 150], fill=(22, 44, 42))
+        draw.ellipse([520, horizon_y - 270, 1420, horizon_y + 150], fill=(18, 36, 38))
+        draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
+        draw.polygon([(410, horizon_y), (870, horizon_y), (1220, bh), (60, bh)], fill=(68, 74, 88))
+
+    elif "kitchen" in setting:
+        draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
+        draw.rounded_rectangle([160, 300, 1120, 360], radius=12, fill=(138, 90, 54), outline=(72, 44, 22), width=10)
+        for jx, jc in [(240, (239, 68, 68)), (360, (250, 204, 21)), (480, (34, 197, 94)), (840, (59, 130, 246))]:
+            draw.rounded_rectangle([jx, 210, jx + 70, 300], radius=12, fill=jc, outline=(40, 40, 48), width=6)
+        draw.rectangle([140, 1180, 1140, 1420], fill=(214, 211, 209), outline=(87, 83, 78), width=10)
+
+    elif "fish_market" in setting:
+        draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
+        for sx in range(0, bw, 160):
+            c = (239, 68, 68) if (sx // 160) % 2 == 0 else (255, 255, 255)
+            draw.polygon([(sx, 200), (sx + 160, 200), (sx + 180, 340), (sx - 20, 340)], fill=c)
+        draw.rectangle([180, 1160, 1100, 1380], fill=(120, 82, 52), outline=(60, 40, 24), width=10)
+
+    else:
+        for cx, cy, cw in [(220, 240, 240), (780, 310, 290)]:
+            draw.ellipse([cx, cy, cx + cw, cy + 95], fill=(255, 255, 255))
+        draw_coconut_tree(draw, 160, horizon_y, 520, dark_mode=is_dark)
+        draw_coconut_tree(draw, 1120, horizon_y, 480, dark_mode=is_dark)
+        draw.ellipse([-180, horizon_y - 250, 680, horizon_y + 160], fill=blend_rgb(ground_c, (30, 90, 40), 0.25)[:3])
+        draw.ellipse([480, horizon_y - 290, 1420, horizon_y + 160], fill=blend_rgb(ground_c, (20, 75, 35), 0.32)[:3])
+        draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
+        if floor_style == "road" or "road" in setting:
+            draw.polygon([(400, horizon_y), (880, horizon_y), (1230, bh), (50, bh)], fill=(86, 92, 102))
+            for ry in range(horizon_y + 70, bh, 190):
+                draw.rectangle([bw // 2 - 12, ry, bw // 2 + 12, ry + 85], fill=(250, 204, 21))
+
+    # Custom bg_shapes
     bg_shapes = bg_spec.get("bg_shapes", [])
     if isinstance(bg_shapes, list) and len(bg_shapes) > 0:
+        filtered = []
+        for sh in bg_shapes:
+            if isinstance(sh, dict):
+                w_span = abs(float(sh.get("x2", 0)) - float(sh.get("x1", 0)))
+                h_span = abs(float(sh.get("y2", 0)) - float(sh.get("y1", 0)))
+                if w_span < 75 and h_span < 75:
+                    filtered.append(sh)
         render_vector_primitives(
             draw=draw,
-            shapes=bg_shapes,
+            shapes=filtered,
             map_x=lambda v: int((max(-10.0, min(110.0, float(v))) / 100.0) * bw),
             map_y=lambda v: int((max(-10.0, min(110.0, float(v))) / 100.0) * bh),
             scale_val=lambda v: (float(v) / 100.0) * bw,
             default_outline=(38, 42, 52, 220),
             outline_width=5,
         )
-    else:
-        # Fallback soft hills & clouds if bg_shapes omitted
-        for cx, cy, cw in [(220, 240, 240), (780, 310, 290)]:
-            draw.ellipse([cx, cy, cx + cw, cy + 95], fill=(255, 255, 255))
-        draw.ellipse([-180, horizon_y - 260, 680, horizon_y + 170], fill=blend_rgb(ground_c, (30, 90, 40), 0.25)[:3])
-        draw.ellipse([480, horizon_y - 300, 1420, horizon_y + 170], fill=blend_rgb(ground_c, (20, 75, 35), 0.32)[:3])
 
-    img = img.filter(ImageFilter.GaussianBlur(radius=1.6))
+    img = img.filter(ImageFilter.GaussianBlur(radius=1.3))
+    return img
+
+
+def render_closeup_insert(
+    insert_spec: dict,
+    global_frame: int,
+    font_title: ImageFont.FreeTypeFont,
+    font_sub: ImageFont.FreeTypeFont,
+) -> Image.Image:
+    """
+    Universal Close-up Insert Shots:
+    - alarm_phone: Ringing smartphone at 4:30 AM
+    - notebook_write: Hand writing a secret note on ruled notebook paper with a pencil
+    - chat_screen: Smartphone group chat screen with incoming Malayalam messages
+    - custom_insert: Any dramatic close-up object or note card
+    """
+    if not isinstance(insert_spec, dict):
+        insert_spec = {}
+
+    insert_type = str(insert_spec.get("insert_type", "alarm_phone")).lower().strip()
+    main_label = strip_unsupported_glyphs(insert_spec.get("main_text", "04:30 AM")) or "04:30 AM"
+    sub_label = strip_unsupported_glyphs(insert_spec.get("sub_text", ""))
+
+    if insert_type == "notebook_write":
+        # Wooden desk background + ruled notebook page + hand holding pencil writing!
+        img = Image.new("RGB", (WIDTH, HEIGHT), (186, 138, 86))
+        d = ImageDraw.Draw(img)
+        for wy in range(0, HEIGHT, 160):
+            d.line([(0, wy), (WIDTH, wy)], fill=(154, 108, 62), width=6)
+
+        # Notebook paper
+        px1, py1, px2, py2 = 110, 260, WIDTH - 110, HEIGHT - 320
+        d.rounded_rectangle([px1 + 10, py1 + 14, px2 + 10, py2 + 14], radius=16, fill=(92, 62, 34))
+        d.rounded_rectangle([px1, py1, px2, py2], radius=16, fill=(254, 252, 244), outline=(71, 55, 42), width=6)
+        # Red margin line & blue ruled lines
+        d.line([(px1 + 95, py1), (px1 + 95, py2)], fill=(239, 68, 68), width=4)
+        for ly in range(py1 + 110, py2 - 60, 75):
+            d.line([(px1 + 20, ly), (px2 - 20, ly)], fill=(147, 197, 253), width=3)
+
+        # Malayalam text written on the note
+        wrapped = textwrap.fill(main_label, width=22)
+        lines = wrapped.split("\n")[:4]
+        ty = py1 + 195
+        for line in lines:
+            d.text((px1 + 125, ty), line, font=font_sub, fill=(30, 41, 59), anchor="la")
+            ty += 75
+        if sub_label:
+            d.text((px1 + 125, ty + 30), sub_label, font=font_sub, fill=(220, 38, 38), anchor="la")
+
+        # Animated Pencil + Hand writing on paper
+        scribble_x = WIDTH // 2 + int(math.sin(global_frame * 0.45) * 95)
+        scribble_y = py1 + 520 + int(math.cos(global_frame * 0.35) * 20)
+        # Pencil body
+        d.line([(scribble_x, scribble_y), (scribble_x + 170, scribble_y - 240)], fill=(28, 24, 34), width=28)
+        d.line([(scribble_x, scribble_y), (scribble_x + 170, scribble_y - 240)], fill=(250, 204, 21), width=20)
+        d.polygon([(scribble_x, scribble_y), (scribble_x + 16, scribble_y - 34), (scribble_x + 32, scribble_y - 14)], fill=(244, 194, 160))
+        # Hand holding pencil
+        d.ellipse([scribble_x + 35, scribble_y - 135, scribble_x + 165, scribble_y - 15], fill=(234, 180, 146), outline=(28, 24, 34), width=5)
+        return img
+
+    if insert_type == "chat_screen":
+        # Smartphone group chat screen (like the reunion scene!)
+        img = Image.new("RGB", (WIDTH, HEIGHT), (168, 126, 84))
+        d = ImageDraw.Draw(img)
+        cx, cy = WIDTH // 2, HEIGHT // 2 - 30
+        pw, ph = 640, 1220
+        px1, py1, px2, py2 = cx - pw // 2, cy - ph // 2, cx + pw // 2, cy + ph // 2
+        d.rounded_rectangle([px1, py1, px2, py2], radius=64, fill=(15, 23, 42), outline=(71, 85, 105), width=12)
+        d.rounded_rectangle([px1 + 24, py1 + 36, px2 - 24, py2 - 36], radius=46, fill=(236, 229, 221))
+        # Green Chat Header
+        d.rounded_rectangle([px1 + 24, py1 + 36, px2 - 24, py1 + 150], radius=36, fill=(7, 94, 84))
+        d.text((cx, py1 + 92), main_label[:22], font=font_sub, fill=(255, 255, 255), anchor="mm")
+        # Chat bubbles
+        d.rounded_rectangle([px1 + 54, py1 + 200, px2 - 120, py1 + 360], radius=24, fill=(255, 255, 255), outline=(203, 213, 225), width=3)
+        d.text((px1 + 80, py1 + 240), "ഹായ്, എല്ലാവർക്കും സുഖമാണോ?", font=font_sub, fill=(15, 23, 42), anchor="la")
+        if sub_label:
+            d.rounded_rectangle([px1 + 110, py1 + 410, px2 - 54, py1 + 610], radius=24, fill=(220, 248, 198), outline=(134, 239, 172), width=3)
+            wrapped = textwrap.fill(sub_label, width=20)
+            ty = py1 + 445
+            for line in wrapped.split("\n")[:2]:
+                d.text((px1 + 135, ty), line, font=font_sub, fill=(15, 23, 42), anchor="la")
+                ty += 56
+        return img
+
+    # Default: alarm_phone or custom_insert
+    img = Image.new("RGB", (WIDTH, HEIGHT), (14, 20, 42))
+    d = ImageDraw.Draw(img)
+    for y in range(HEIGHT):
+        t = y / float(HEIGHT)
+        c = (int(12 + 22 * t), int(18 + 28 * t), int(38 + 48 * t))
+        d.line([(0, y), (WIDTH, y)], fill=c)
+
+    if insert_type == "alarm_phone":
+        shake_x = int(math.sin(global_frame * 1.6) * 14)
+        shake_y = int(math.cos(global_frame * 1.9) * 8)
+        cx, cy = WIDTH // 2 + shake_x, HEIGHT // 2 - 40 + shake_y
+
+        for ri in range(3):
+            rr = 340 + ri * 85 + int(math.sin(global_frame * 0.4 + ri) * 18)
+            d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], outline=(56, 189, 248), width=4)
+
+        d.rounded_rectangle([cx - 110, cy + 360, cx + 110, HEIGHT + 40], radius=55, fill=(224, 170, 136), outline=(28, 24, 34), width=6)
+
+        pw, ph = 490, 920
+        px1, py1 = cx - pw // 2, cy - ph // 2
+        px2, py2 = cx + pw // 2, cy + ph // 2
+        d.rounded_rectangle([px1, py1, px2, py2], radius=64, fill=(15, 23, 42), outline=(148, 163, 184), width=10)
+        d.rounded_rectangle([px1 + 24, py1 + 36, px2 - 24, py2 - 36], radius=46, fill=(24, 36, 68))
+
+        bx, by = cx, py1 + 210
+        bell_swing = int(math.sin(global_frame * 1.4) * 16)
+        d.pieslice([bx - 65 + bell_swing, by - 65, bx + 65 + bell_swing, by + 65], start=180, end=360, fill=(250, 204, 21), outline=(28, 24, 34), width=5)
+        d.rectangle([bx - 75 + bell_swing, by - 5, bx + 75 + bell_swing, by + 18], fill=(250, 204, 21), outline=(28, 24, 34), width=5)
+        d.ellipse([bx - 18 - bell_swing, by + 16, bx + 18 - bell_swing, by + 44], fill=(245, 158, 11))
+
+        d.text((cx, cy - 20), main_label, font=font_title, fill=(255, 255, 255), anchor="mm")
+        if sub_label:
+            d.text((cx, cy + 75), sub_label, font=font_sub, fill=(253, 224, 71), anchor="mm")
+
+        d.rounded_rectangle([cx - 175, py2 - 220, cx + 175, py2 - 130], radius=45, fill=(220, 38, 38), outline=(255, 255, 255), width=4)
+        d.text((cx, py2 - 175), "ALARM", font=font_sub, fill=(255, 255, 255), anchor="mm")
+    else:
+        cx, cy = WIDTH // 2, HEIGHT // 2 - 40
+        d.rounded_rectangle([140, cy - 360, WIDTH - 140, cy + 360], radius=44, fill=(254, 249, 235), outline=(146, 64, 14), width=12)
+        shapes = insert_spec.get("shapes", [])
+        if isinstance(shapes, list) and shapes:
+            render_vector_primitives(
+                draw=d,
+                shapes=shapes,
+                map_x=lambda v: cx + int(float(v) * 6.0),
+                map_y=lambda v: cy - 60 + int(float(v) * 6.0),
+                scale_val=lambda v: abs(float(v)) * 6.0,
+                default_outline=(28, 24, 34, 255),
+                outline_width=5,
+            )
+        d.text((cx, cy + 210), main_label, font=font_title, fill=(15, 23, 42), anchor="mm")
+        if sub_label:
+            d.text((cx, cy + 285), sub_label, font=font_sub, fill=(180, 83, 9), anchor="mm")
+
     return img
 
 
@@ -254,10 +541,6 @@ def draw_dynamic_prop(
     scale: float = 1.0,
     phase: float = 0.0,
 ):
-    """
-    കഥയിൽ വരുന്ന ഏത് വസ്തുവും (കുട, ബാറ്റ്, തേങ്ങ, സ്റ്റെതസ്കോപ്പ്, സൈക്കിൾ, മീൻ, കറിപ്പാത്രം,
-    പണം, പുസ്തകം, കുപ്പി, സമ്മാനം...) Gemini നൽകുന്ന prop_shapes അനുസരിച്ച് വരയ്ക്കുന്നു.
-    """
     if not isinstance(prop_spec, dict):
         return
     name = str(prop_spec.get("name", "none")).lower().strip()
@@ -265,7 +548,6 @@ def draw_dynamic_prop(
         return
 
     shapes = prop_spec.get("shapes", [])
-    # തിളക്കം വേണമെങ്കിൽ
     if prop_spec.get("sparkle", False):
         r = int(34 * scale)
         pulse = 0.75 + 0.25 * math.sin(phase * 8.0)
@@ -277,7 +559,6 @@ def draw_dynamic_prop(
             draw.line([(cx, cy), (x2, y2)], fill=(254, 240, 138, 220), width=max(2, int(3 * scale)))
 
     if isinstance(shapes, list) and len(shapes) > 0:
-        # [-50..50] normalized grid centered at (cx, cy)
         unit = 1.15 * scale
         render_vector_primitives(
             draw=draw,
@@ -290,27 +571,31 @@ def draw_dynamic_prop(
         )
         return
 
-    # Built-in fallback shapes for common keywords if shapes list was empty
     outline = (28, 24, 34, 255)
     ow = max(2, int(4 * scale))
-    r = int(28 * scale)
-    if "phone" in name or "mobile" in name:
+    if "phone" in name or "mobile" in name or "alarm" in name:
         w, h = int(42 * scale), int(76 * scale)
         draw.rounded_rectangle([cx - w // 2, cy - h // 2, cx + w // 2, cy + h // 2], radius=int(10 * scale), fill=(30, 41, 59, 255), outline=outline, width=ow)
         draw.rounded_rectangle([cx - w // 2 + 4, cy - h // 2 + 6, cx + w // 2 - 4, cy + h // 2 - 6], radius=int(6 * scale), fill=(56, 189, 248, 255))
-    elif "umbrella" in name or "kuda" in name:
+    elif "lunch" in name or "plate" in name or "food" in name or "rice" in name:
+        rx, ry = int(58 * scale), int(22 * scale)
+        draw.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=(226, 232, 240, 255), outline=outline, width=ow)
+        draw.ellipse([cx - rx + 12, cy - ry + 6, cx + rx - 12, cy + ry - 4], fill=(255, 255, 255, 255))
+        draw.ellipse([cx - 18, cy - 10, cx + 12, cy + 8], fill=(239, 68, 68, 255))
+    elif "book" in name or "notebook" in name or "paper" in name:
+        w, h = int(66 * scale), int(50 * scale)
+        draw.rounded_rectangle([cx - w // 2, cy - h // 2, cx + w // 2, cy + h // 2], radius=int(8 * scale), fill=(59, 130, 246, 255), outline=outline, width=ow)
+        draw.rectangle([cx - w // 2 + 6, cy - h // 2 + 5, cx + w // 2 - 4, cy + h // 2 - 5], fill=(255, 255, 255, 255))
+        draw.line([(cx, cy - h // 2), (cx, cy + h // 2)], fill=outline, width=ow)
+    elif "tea" in name or "glass" in name or "cup" in name:
+        w, h = int(34 * scale), int(44 * scale)
+        draw.polygon([(cx - w // 2, cy - h // 2), (cx + w // 2, cy - h // 2), (cx + w // 3, cy + h // 2), (cx - w // 3, cy + h // 2)], fill=(217, 119, 6, 255), outline=outline)
+    elif "umbrella" in name:
         draw.pieslice([cx - 52, cy - 48, cx + 52, cy + 32], start=180, end=360, fill=(220, 38, 38, 255), outline=outline, width=ow)
         draw.line([(cx, cy - 8), (cx, cy + 44)], fill=outline, width=ow)
-    elif "book" in name or "paper" in name:
-        w, h = int(66 * scale), int(50 * scale)
-        draw.rounded_rectangle([cx - w // 2, cy - h // 2, cx + w // 2, cy + h // 2], radius=int(8 * scale), fill=(239, 68, 68, 255), outline=outline, width=ow)
-        draw.line([(cx, cy - h // 2), (cx, cy + h // 2)], fill=outline, width=ow)
-    elif "bag" in name or "suitcase" in name:
-        w, h = int(64 * scale), int(56 * scale)
-        draw.rounded_rectangle([cx - w // 2, cy - h // 2, cx + w // 2, cy + h // 2], radius=int(10 * scale), fill=(180, 83, 9, 255), outline=outline, width=ow)
-        draw.arc([cx - 18, cy - h // 2 - 16, cx + 18, cy - h // 2 + 12], start=180, end=360, fill=outline, width=ow)
-    else:
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(250, 204, 21, 255), outline=outline, width=ow)
+    elif "bag" in name or "irumudi" in name:
+        r = int(34 * scale)
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(30, 30, 36, 255), outline=(250, 204, 21, 255), width=ow)
 
 
 def draw_arm(
@@ -345,7 +630,6 @@ def render_ai_robot_sprite(
     global_frame: int = 0,
     flip_x: bool = False,
 ) -> tuple:
-    """ഹോളോഗ്രാം AI / റോബോട്ട് കഥാപാത്രത്തെ വരയ്ക്കുന്നു"""
     w, h = 640 * SUPERSAMPLE, 1280 * SUPERSAMPLE
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(canvas)
@@ -403,10 +687,6 @@ def render_ai_robot_sprite(
             d.line([(ex - 24 * s, eye_y), (ex + 24 * s, eye_y)], fill=cyan_glow, width=8 * s)
         elif emotion in ("happy", "laughing"):
             d.arc([ex - 24 * s, eye_y - 18 * s, ex + 24 * s, eye_y + 22 * s], start=190, end=350, fill=cyan_glow, width=8 * s)
-        elif emotion == "angry":
-            y1 = eye_y + 10 * s if side == -1 else eye_y - 10 * s
-            y2 = eye_y - 10 * s if side == -1 else eye_y + 10 * s
-            d.line([(ex - 22 * s, y1), (ex + 22 * s, y2)], fill=(248, 113, 113, 255), width=9 * s)
         else:
             d.ellipse([ex - 22 * s, eye_y - 24 * s, ex + 22 * s, eye_y + 24 * s], fill=cyan_glow)
             d.ellipse([ex - 8 * s, eye_y - 12 * s, ex + 6 * s, eye_y + 2 * s], fill=(255, 255, 255, 255))
@@ -417,12 +697,7 @@ def render_ai_robot_sprite(
         mh = int((8 + mouth_open * 18) * s)
         d.rounded_rectangle([cx - mw, my - mh, cx + mw, my + mh], radius=10 * s, fill=cyan_glow)
     else:
-        if emotion in ("happy", "laughing"):
-            d.arc([cx - 32 * s, my - 14 * s, cx + 32 * s, my + 18 * s], start=15, end=165, fill=cyan_glow, width=7 * s)
-        elif emotion in ("sad", "scared"):
-            d.arc([cx - 28 * s, my + 4 * s, cx + 28 * s, my + 26 * s], start=195, end=345, fill=cyan_glow, width=7 * s)
-        else:
-            d.line([(cx - 26 * s, my), (cx + 26 * s, my)], fill=cyan_glow, width=7 * s)
+        d.arc([cx - 32 * s, my - 14 * s, cx + 32 * s, my + 18 * s], start=15, end=165, fill=cyan_glow, width=7 * s)
 
     final_sprite = canvas.resize((640, 1280), resample=Image.Resampling.LANCZOS)
     hx_1x = r_hand_x // s
@@ -446,10 +721,6 @@ def render_animal_creature_sprite(
     global_frame: int = 0,
     flip_x: bool = False,
 ) -> tuple:
-    """
-    ഏത് മൃഗത്തെയും പക്ഷിയെയും സാങ്കൽപ്പിക ജീവിയെയും (കോഴി, കാക്ക, നായ, പൂച്ച, പുലി, ആന,
-    കുരങ്ങ്, പശു, ആട്, മുയൽ, പാമ്പ്, പ്രേതം, ഏലിയൻ...) char_spec അനുസരിച്ച് വരയ്ക്കുന്നു.
-    """
     w, h = 640 * SUPERSAMPLE, 1280 * SUPERSAMPLE
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(canvas)
@@ -463,145 +734,69 @@ def render_animal_creature_sprite(
     accent_rgb = safe_rgb(char_spec.get("accent_rgb"), (254, 240, 195))
     ear_style = str(char_spec.get("ear_style", "pointed")).lower().strip()
     snout_style = str(char_spec.get("snout_style", "snout")).lower().strip()
-    tail_style = str(char_spec.get("tail_style", "long")).lower().strip()
     pattern = str(char_spec.get("pattern", "none")).lower().strip()
     has_wings = bool(char_spec.get("has_wings", species in ("hen", "chicken", "crow", "bird", "duck", "eagle", "parrot")))
     has_horns = bool(char_spec.get("has_horns", species in ("cow", "goat", "bull", "deer")))
-    is_ghost = species in ("ghost", "spirit")
 
-    body_col = body_rgb + (215 if is_ghost else 255,)
+    body_col = body_rgb + (255,)
     body_shadow = blend_rgb(body_rgb, (0, 0, 0), 0.18)
     accent_col = accent_rgb + (255,)
 
     cx = w // 2
     foot_y = 1210 * s
-    bounce = int(abs(math.sin(global_frame * 0.35)) * 14 * s) if is_speaking else int(math.sin(global_frame * 0.12) * 5 * s)
+    speed = 0.55 if action == "run" else 0.34
+    bounce = int(abs(math.sin(global_frame * speed)) * 18 * s) if (is_speaking or action in ("walk", "run")) else int(math.sin(global_frame * 0.12) * 5 * s)
 
     body_cy = 835 * s - bounce
     head_cx = cx + 18 * s
     head_cy = 565 * s - bounce
 
-    # 1. നിലത്തുള്ള നിഴൽ
     d.ellipse([cx - 140 * s, foot_y - 18 * s, cx + 140 * s, foot_y + 26 * s], fill=(0, 0, 0, 60))
 
-    # 2. വാൽ (Tail)
-    wag = int(math.sin(global_frame * 0.35) * 26 * s)
-    if not is_ghost and tail_style != "none":
-        if tail_style == "feathers":
-            for ang_off in (-25, 0, 25):
-                d.ellipse([cx - 175 * s, body_cy - 55 * s + ang_off * s, cx - 75 * s, body_cy + 15 * s + ang_off * s], fill=accent_col, outline=outline, width=ow)
-        elif tail_style == "fluffy":
-            d.ellipse([cx - 165 * s, body_cy + 10 * s + wag // 2, cx - 85 * s, body_cy + 90 * s + wag // 2], fill=accent_col, outline=outline, width=ow)
-        else:
-            d.line([(cx - 95 * s, body_cy + 55 * s), (cx - 175 * s, body_cy - 35 * s + wag)], fill=outline, width=28 * s)
-            d.line([(cx - 95 * s, body_cy + 55 * s), (cx - 175 * s, body_cy - 35 * s + wag)], fill=body_col, width=18 * s)
+    leg_col = (245, 158, 11, 255) if has_wings else body_shadow
+    stride = int(math.sin(global_frame * speed) * 48 * s) if action in ("walk", "run") else 0
+    for idx_l, lx in enumerate((cx - 52 * s + stride, cx + 52 * s - stride)):
+        d.line([(lx, body_cy + 115 * s), (lx, foot_y - 22 * s)], fill=outline, width=36 * s if not has_wings else 20 * s)
+        d.line([(lx, body_cy + 115 * s), (lx, foot_y - 22 * s)], fill=leg_col, width=26 * s if not has_wings else 12 * s)
+        d.rounded_rectangle([lx - 26 * s, foot_y - 30 * s, lx + 38 * s, foot_y + 4 * s], radius=14 * s, fill=leg_col, outline=outline, width=ow)
 
-    # 3. കാലുകൾ (Legs / Claws)
-    if is_ghost:
-        d.polygon(
-            [
-                (cx - 125 * s, body_cy),
-                (cx + 125 * s, body_cy),
-                (cx + 115 * s, foot_y - 55 * s),
-                (cx + 55 * s, foot_y - 85 * s),
-                (cx, foot_y - 45 * s),
-                (cx - 55 * s, foot_y - 85 * s),
-                (cx - 115 * s, foot_y - 55 * s),
-            ],
-            fill=body_col,
-            outline=outline,
-        )
-    else:
-        leg_col = (245, 158, 11, 255) if has_wings else body_shadow
-        for lx in (cx - 52 * s, cx + 52 * s):
-            d.line([(lx, body_cy + 115 * s), (lx, foot_y - 22 * s)], fill=outline, width=36 * s if not has_wings else 20 * s)
-            d.line([(lx, body_cy + 115 * s), (lx, foot_y - 22 * s)], fill=leg_col, width=26 * s if not has_wings else 12 * s)
-            d.rounded_rectangle([lx - 26 * s, foot_y - 30 * s, lx + 38 * s, foot_y + 4 * s], radius=14 * s, fill=leg_col, outline=outline, width=ow)
-
-    # 4. ഉടൽ (Torso)
     d.ellipse([cx - 122 * s, body_cy - 145 * s, cx + 122 * s, body_cy + 155 * s], fill=body_col, outline=outline, width=ow)
-    # വയർ ഭാഗം (Belly patch)
     d.ellipse([cx - 68 * s, body_cy - 85 * s, cx + 82 * s, body_cy + 115 * s], fill=accent_col)
 
-    # വരകൾ / പുള്ളികൾ (Tiger stripes / Leopard spots)
     if pattern == "stripes":
         for sy in (-60, -15, 30, 75):
             d.line([(cx - 112 * s, body_cy + sy * s), (cx - 55 * s, body_cy + (sy + 12) * s)], fill=outline, width=10 * s)
             d.line([(cx + 55 * s, body_cy + (sy + 12) * s), (cx + 112 * s, body_cy + sy * s)], fill=outline, width=10 * s)
-    elif pattern == "spots":
-        for sx, sy in [(-75, -45), (-65, 35), (75, -30), (68, 45)]:
-            d.ellipse([cx + sx * s - 14 * s, body_cy + sy * s - 14 * s, cx + sx * s + 14 * s, body_cy + sy * s + 14 * s], fill=outline)
 
-    # 5. ചെവികൾ / കൊമ്പുകൾ / പൂവ് (Ears / Horns / Comb)
     if has_horns:
         d.arc([head_cx - 125 * s, head_cy - 175 * s, head_cx - 35 * s, head_cy - 65 * s], start=90, end=250, fill=(245, 245, 240, 255), width=18 * s)
         d.arc([head_cx + 35 * s, head_cy - 175 * s, head_cx + 125 * s, head_cy - 65 * s], start=290, end=90, fill=(245, 245, 240, 255), width=18 * s)
 
     if species in ("hen", "chicken", "rooster"):
-        # കോഴിയുടെ ചുവന്ന പൂവ് (Comb)
         for kx in (-24, 0, 24):
             d.ellipse([head_cx + kx * s - 16 * s, head_cy - 148 * s, head_cx + kx * s + 16 * s, head_cy - 102 * s], fill=(220, 38, 38, 255), outline=outline, width=4 * s)
-    elif ear_style == "long":
-        # മുയൽ / കഴുത നീണ്ട ചെവികൾ
-        d.ellipse([head_cx - 78 * s, head_cy - 235 * s, head_cx - 26 * s, head_cy - 75 * s], fill=body_col, outline=outline, width=ow)
-        d.ellipse([head_cx + 26 * s, head_cy - 235 * s, head_cx + 78 * s, head_cy - 75 * s], fill=body_col, outline=outline, width=ow)
-    elif ear_style == "floppy":
-        # നായ / ആന വലിയ ചെവികൾ
-        ew = 78 * s if species == "elephant" else 42 * s
-        d.ellipse([head_cx - 115 * s - ew // 2, head_cy - 65 * s, head_cx - 75 * s, head_cy + 75 * s], fill=body_shadow, outline=outline, width=ow)
-        d.ellipse([head_cx + 75 * s, head_cy - 65 * s, head_cx + 115 * s + ew // 2, head_cy + 75 * s], fill=body_shadow, outline=outline, width=ow)
-    elif ear_style == "round":
-        d.ellipse([head_cx - 115 * s, head_cy - 135 * s, head_cx - 45 * s, head_cy - 65 * s], fill=body_col, outline=outline, width=ow)
-        d.ellipse([head_cx + 45 * s, head_cy - 135 * s, head_cx + 115 * s, head_cy - 65 * s], fill=body_col, outline=outline, width=ow)
     elif ear_style == "pointed":
         d.polygon([(head_cx - 98 * s, head_cy - 55 * s), (head_cx - 75 * s, head_cy - 155 * s), (head_cx - 22 * s, head_cy - 85 * s)], fill=body_col, outline=outline)
         d.polygon([(head_cx + 22 * s, head_cy - 85 * s), (head_cx + 75 * s, head_cy - 155 * s), (head_cx + 98 * s, head_cy - 55 * s)], fill=body_col, outline=outline)
 
-    # 6. തല (Animal Head)
     d.ellipse([head_cx - 112 * s, head_cy - 112 * s, head_cx + 112 * s, head_cy + 112 * s], fill=body_col, outline=outline, width=ow)
 
-    # 7. കണ്ണുകൾ & പുരികങ്ങൾ
     eye_y = head_cy - 24 * s
     for side in (-1, 1):
         ex = head_cx + side * 42 * s
-        if blink:
-            d.arc([ex - 20 * s, eye_y - 8 * s, ex + 20 * s, eye_y + 10 * s], start=10, end=170, fill=outline, width=5 * s)
-        else:
-            d.ellipse([ex - 22 * s, eye_y - 24 * s, ex + 22 * s, eye_y + 24 * s], fill=(255, 255, 255, 255), outline=outline, width=4 * s)
-            d.ellipse([ex - 10 * s, eye_y - 12 * s, ex + 12 * s, eye_y + 12 * s], fill=(22, 20, 30, 255))
-            d.ellipse([ex - 4 * s, eye_y - 8 * s, ex + 3 * s, eye_y - 1 * s], fill=(255, 255, 255, 255))
+        d.ellipse([ex - 22 * s, eye_y - 24 * s, ex + 22 * s, eye_y + 24 * s], fill=(255, 255, 255, 255), outline=outline, width=4 * s)
+        d.ellipse([ex - 10 * s, eye_y - 12 * s, ex + 12 * s, eye_y + 12 * s], fill=(22, 20, 30, 255))
 
-    # 8. കൊക്ക് / തുമ്പിക്കൈ / മൂക്കും വായയും (Beak / Trunk / Snout + Lip Sync)
     my = head_cy + 42 * s
     if snout_style == "beak" or has_wings:
         beak_col = (245, 158, 11, 255)
         open_gap = int(mouth_open * 22 * s) if is_speaking else 0
-        # മേൽക്കൊക്ക്
         d.polygon([(head_cx - 24 * s, my - 12 * s), (head_cx + 46 * s, my + 2 * s), (head_cx - 24 * s, my + 12 * s)], fill=beak_col, outline=outline)
-        # കീഴ്ക്കൊക്ക്
         d.polygon([(head_cx - 20 * s, my + 10 * s), (head_cx + 38 * s, my + 14 * s + open_gap), (head_cx - 20 * s, my + 24 * s + open_gap)], fill=(217, 119, 6, 255), outline=outline)
-    elif snout_style == "trunk" or species == "elephant":
-        swing = int(math.sin(global_frame * 0.25) * 18 * s)
-        d.line([(head_cx + 12 * s, my - 10 * s), (head_cx + 58 * s + swing, my + 85 * s), (head_cx + 28 * s + swing, my + 125 * s)], fill=outline, width=44 * s)
-        d.line([(head_cx + 12 * s, my - 10 * s), (head_cx + 58 * s + swing, my + 85 * s), (head_cx + 28 * s + swing, my + 125 * s)], fill=body_col, width=32 * s)
     else:
-        # Snout / Muzzle
         d.ellipse([head_cx - 52 * s, my - 22 * s, head_cx + 52 * s, my + 48 * s], fill=accent_col, outline=outline, width=4 * s)
-        # മൂക്ക്
         d.ellipse([head_cx - 18 * s, my - 14 * s, head_cx + 18 * s, my + 8 * s], fill=(35, 28, 36, 255))
-        if snout_style == "whiskers":
-            for wy_off in (-4, 8):
-                d.line([(head_cx - 88 * s, my + wy_off * s), (head_cx - 32 * s, my + wy_off * s)], fill=outline, width=4 * s)
-                d.line([(head_cx + 32 * s, my + wy_off * s), (head_cx + 88 * s, my + wy_off * s)], fill=outline, width=4 * s)
-        # വായ (Lip sync)
-        if is_speaking and mouth_open > 0.14:
-            oh = int((8 + mouth_open * 22) * s)
-            ow_m = int((16 + mouth_open * 12) * s)
-            d.ellipse([head_cx - ow_m, my + 12 * s, head_cx + ow_m, my + 12 * s + oh], fill=(153, 27, 45, 255), outline=outline, width=4 * s)
-        else:
-            d.arc([head_cx - 24 * s, my + 6 * s, head_cx + 24 * s, my + 28 * s], start=15, end=165, fill=outline, width=5 * s)
 
-    # 9. ചിറകുകൾ / മുൻകൈകൾ (Wings or Front Paws)
     flap = int(math.sin(global_frame * 0.45) * 35 * s) if is_speaking else int(math.sin(global_frame * 0.12) * 10 * s)
     hand_x = cx + 115 * s
     hand_y = body_cy - 10 * s - flap
@@ -634,10 +829,11 @@ def render_full_body_character(
     flip_x: bool = False,
 ) -> tuple:
     """
-    Universal Character Router:
-    - entity_kind == "robot" -> Floating AI Robot
-    - entity_kind == "animal" -> Dynamic Animal / Bird / Creature
-    - entity_kind == "human"  -> Full-Body Human with dynamic clothes, headgear, accessories & actions
+    Complete Universal Human/Animal/Robot Full-Body Character Engine:
+    - Actions: walk, run, sit_bench, write_board, raise_hand, whisper_cover, eat_food,
+      wake_up_bed, bathe_pond, namaste, apply_tilak, cook_stir, taste_spicy,
+      bend_pickup, point_ground, show_item, hold_item, give_item, pocket_pull,
+      head_in_hands, think, celebrate, talk_gesture, idle.
     """
     if not isinstance(char_spec, dict):
         char_spec = {}
@@ -666,16 +862,19 @@ def render_full_body_character(
             flip_x=flip_x,
         )
 
-    # Human character with dynamic attributes from Gemini
     gender = str(char_spec.get("gender", "male")).lower().strip()
     age_group = str(char_spec.get("age_group", "adult")).lower().strip()
-    hair_style = str(char_spec.get("hair_style", "long" if gender == "female" else "short")).lower().strip()
-    garment = str(char_spec.get("bottom_type", "saree" if gender == "female" and age_group != "child" else "pants")).lower().strip()
+    hair_style = str(char_spec.get("hair_style", "braids" if (gender == "female" and age_group == "child") else ("long" if gender == "female" else "wavy"))).lower().strip()
+    garment = str(char_spec.get("bottom_type", "saree" if (gender == "female" and age_group != "child") else ("skirt" if gender == "female" else "pants"))).lower().strip()
     headgear = str(char_spec.get("headgear", "none")).lower().strip()
     accessory = str(char_spec.get("accessory", "none")).lower().strip()
+    mala = str(char_spec.get("mala", "none")).lower().strip()
+    tilak = str(char_spec.get("tilak", "none")).lower().strip()
+    shawl = str(char_spec.get("shawl", "none")).lower().strip()
+    beard = str(char_spec.get("beard", "none")).lower().strip()
 
-    skin_rgb = safe_rgb(char_spec.get("skin_rgb"), (238, 186, 152))
-    hair_default = (226, 230, 238) if age_group == "elderly" else (28, 25, 34)
+    skin_rgb = safe_rgb(char_spec.get("skin_rgb"), (234, 180, 146))
+    hair_default = (226, 230, 238) if age_group == "elderly" else (26, 24, 32)
     hair_rgb = safe_rgb(char_spec.get("hair_rgb"), hair_default)
     shirt_rgb = safe_rgb(char_spec.get("shirt_rgb"), (46, 125, 238))
     bottom_rgb = safe_rgb(char_spec.get("bottom_rgb"), (36, 52, 84))
@@ -702,218 +901,334 @@ def render_full_body_character(
     cx = w // 2
     foot_y = 1210 * s
 
+    # Walk & Run kinematics
+    is_walking = action == "walk"
+    is_running = action == "run"
+    gait_speed = 0.54 if is_running else (0.34 if is_walking else 0.0)
+    gait_phase = global_frame * gait_speed
+    gait_bob = int(abs(math.sin(gait_phase)) * (26 if is_running else 16) * s) if (is_walking or is_running) else 0
+    forward_lean = 36 * s if is_running else 0
+
     bend_factor = 0.0
     if action == "bend_pickup":
         bend_factor = math.sin(min(1.0, action_progress) * math.pi)
 
-    hip_y = int((765 + bend_factor * 95) * s)
-    shoulder_y = int((475 + bend_factor * 215) * s)
-    torso_shift_x = int(bend_factor * 95 * s)
-    head_cx = cx + int(bend_factor * 145 * s)
-    head_cy = int((295 + bend_factor * 290) * s)
+    hip_y = int((765 + bend_factor * 95) * s) - gait_bob
+    shoulder_y = int((475 + bend_factor * 215) * s) - gait_bob
+    torso_shift_x = int(bend_factor * 95 * s) + forward_lean
+    head_cx = cx + int(bend_factor * 145 * s) + forward_lean
+    head_cy = int((295 + bend_factor * 290) * s) - gait_bob
 
-    # 1. നിലത്തുള്ള നിഴൽ
-    d.ellipse([cx - 145 * s, foot_y - 18 * s, cx + 145 * s, foot_y + 28 * s], fill=(0, 0, 0, 62))
+    is_bathing = action == "bathe_pond"
+    is_sitting_bed = action == "wake_up_bed"
+    is_seated_bench = action in ("sit_bench", "sit_desk", "whisper_cover", "eat_food")
+    is_facing_board = action == "write_board"
 
-    # 2. കാലുകളും വസ്ത്രവും
-    knee_bend_x = int(bend_factor * 28 * s)
-    left_hip = (cx - 46 * s, hip_y)
-    right_hip = (cx + 46 * s, hip_y)
-    left_ankle = (cx - 54 * s, foot_y - 26 * s)
-    right_ankle = (cx + 54 * s, foot_y - 26 * s)
+    # 1. Ground Shadow
+    if not is_bathing and not is_sitting_bed and not is_seated_bench:
+        d.ellipse([cx - 145 * s, foot_y - 18 * s, cx + 145 * s, foot_y + 28 * s], fill=(0, 0, 0, 62))
 
-    if garment in ("mundu", "saree", "robe"):
-        d.polygon(
-            [
-                (cx - 86 * s, hip_y - 10 * s),
-                (cx + 86 * s, hip_y - 10 * s),
-                (cx + 96 * s, foot_y - 24 * s),
-                (cx - 96 * s, foot_y - 24 * s),
-            ],
-            fill=pants,
-            outline=outline,
-        )
-        d.line([(cx - 92 * s, foot_y - 46 * s), (cx + 92 * s, foot_y - 46 * s)], fill=collar, width=10 * s)
-    elif garment == "skirt":
-        for hx, ax in [(left_hip[0], left_ankle[0]), (right_hip[0], right_ankle[0])]:
-            d.line([(hx, hip_y + 80 * s), (ax, foot_y - 20 * s)], fill=outline, width=34 * s)
-            d.line([(hx, hip_y + 80 * s), (ax, foot_y - 20 * s)], fill=skin, width=24 * s)
-        d.polygon(
-            [
-                (cx - 78 * s, hip_y - 10 * s),
-                (cx + 78 * s, hip_y - 10 * s),
-                (cx + 115 * s, hip_y + 185 * s),
-                (cx - 115 * s, hip_y + 185 * s),
-            ],
-            fill=pants,
-            outline=outline,
-        )
-    else:
-        l_knee = (left_hip[0] - knee_bend_x, (hip_y + foot_y) // 2)
-        r_knee = (right_hip[0] - knee_bend_x, (hip_y + foot_y) // 2)
-        d.line([left_hip, l_knee, left_ankle], fill=outline, width=54 * s)
-        d.line([left_hip, l_knee, left_ankle], fill=pants_shadow, width=42 * s)
-        d.line([right_hip, r_knee, right_ankle], fill=outline, width=54 * s)
-        d.line([right_hip, r_knee, right_ankle], fill=pants, width=42 * s)
-        d.rounded_rectangle([cx - 84 * s, hip_y - 22 * s, cx + 84 * s, hip_y + 42 * s], radius=24 * s, fill=pants, outline=outline, width=ow)
+    # 2. Legs / Mundu / Saree / Skirt / Pants
+    if not is_bathing and not is_sitting_bed:
+        if is_seated_bench:
+            # Seated knees bent forward, lower legs hanging down behind desk
+            d.rounded_rectangle([cx - 84 * s, hip_y - 22 * s, cx + 84 * s, hip_y + 62 * s], radius=24 * s, fill=pants, outline=outline, width=ow)
+            for lx in (cx - 48 * s, cx + 48 * s):
+                d.line([(lx, hip_y + 45 * s), (lx, foot_y - 35 * s)], fill=outline, width=44 * s)
+                d.line([(lx, hip_y + 45 * s), (lx, foot_y - 35 * s)], fill=pants if garment == "pants" else skin, width=32 * s)
+                d.rounded_rectangle([lx - 24 * s, foot_y - 45 * s, lx + 34 * s, foot_y - 12 * s], radius=14 * s, fill=shoes, outline=outline, width=4 * s)
+        else:
+            knee_bend_x = int(bend_factor * 28 * s)
+            max_stride = 105 if is_running else (72 if is_walking else 0)
+            stride_x = int(math.sin(gait_phase) * max_stride * s)
+            lift_l = int(max(0.0, math.sin(gait_phase)) * (46 if is_running else 28) * s)
+            lift_r = int(max(0.0, -math.sin(gait_phase)) * (46 if is_running else 28) * s)
 
-    for ax in (left_ankle[0], right_ankle[0]):
-        d.rounded_rectangle([ax - 28 * s, foot_y - 34 * s, ax + 46 * s, foot_y + 6 * s], radius=18 * s, fill=shoes, outline=outline, width=ow)
+            left_hip = (cx - 46 * s, hip_y)
+            right_hip = (cx + 46 * s, hip_y)
+            left_ankle = (cx - 54 * s + stride_x, foot_y - 26 * s - lift_l)
+            right_ankle = (cx + 54 * s - stride_x, foot_y - 26 * s - lift_r)
 
-    # 3. പിൻഭാഗത്തെ കൈ
+            if garment in ("mundu", "saree", "robe"):
+                flare = abs(stride_x) // 2
+                d.polygon(
+                    [
+                        (cx - 86 * s, hip_y - 10 * s),
+                        (cx + 86 * s, hip_y - 10 * s),
+                        (cx + 98 * s + flare, foot_y - 24 * s),
+                        (cx - 98 * s - flare, foot_y - 24 * s),
+                    ],
+                    fill=pants,
+                    outline=outline,
+                )
+                border_c = (234, 179, 8, 255) if bottom_rgb[0] < 60 else collar
+                d.line([(cx - 94 * s - flare, foot_y - 46 * s), (cx + 94 * s + flare, foot_y - 46 * s)], fill=border_c, width=10 * s)
+            elif garment == "skirt":
+                for hx, ax, ay in [(left_hip[0], left_ankle[0], left_ankle[1]), (right_hip[0], right_ankle[0], right_ankle[1])]:
+                    d.line([(hx, hip_y + 80 * s), (ax, ay)], fill=outline, width=34 * s)
+                    d.line([(hx, hip_y + 80 * s), (ax, ay)], fill=skin, width=24 * s)
+                d.polygon(
+                    [
+                        (cx - 78 * s, hip_y - 10 * s),
+                        (cx + 78 * s, hip_y - 10 * s),
+                        (cx + 115 * s, hip_y + 185 * s),
+                        (cx - 115 * s, hip_y + 185 * s),
+                    ],
+                    fill=pants,
+                    outline=outline,
+                )
+            else:
+                l_knee = (left_hip[0] - knee_bend_x + stride_x // 2 + (18 * s if is_running else 0), (hip_y + left_ankle[1]) // 2)
+                r_knee = (right_hip[0] - knee_bend_x - stride_x // 2 + (18 * s if is_running else 0), (hip_y + right_ankle[1]) // 2)
+                d.line([left_hip, l_knee, left_ankle], fill=outline, width=54 * s)
+                d.line([left_hip, l_knee, left_ankle], fill=pants_shadow, width=42 * s)
+                d.line([right_hip, r_knee, right_ankle], fill=outline, width=54 * s)
+                d.line([right_hip, r_knee, right_ankle], fill=pants, width=42 * s)
+                d.rounded_rectangle([cx - 84 * s, hip_y - 22 * s, cx + 84 * s, hip_y + 42 * s], radius=24 * s, fill=pants, outline=outline, width=ow)
+
+            is_barefoot = str(char_spec.get("footwear", "shoes")).lower() == "barefoot"
+            for ax, ay in [(left_ankle[0], left_ankle[1]), (right_ankle[0], right_ankle[1])]:
+                if is_barefoot:
+                    d.rounded_rectangle([ax - 22 * s, ay - 6 * s, ax + 42 * s, ay + 24 * s], radius=14 * s, fill=skin, outline=outline, width=4 * s)
+                else:
+                    d.rounded_rectangle([ax - 28 * s, ay - 8 * s, ax + 46 * s, ay + 30 * s], radius=18 * s, fill=shoes, outline=outline, width=ow)
+
+    # 3. Back Arm
     back_shoulder = (cx - 88 * s + torso_shift_x, shoulder_y + 22 * s)
     sway = math.sin(global_frame * 0.12) * 8 * s
-    back_elbow = (back_shoulder[0] - 28 * s, back_shoulder[1] + 125 * s)
-    back_hand = (back_shoulder[0] - 18 * s + sway, back_shoulder[1] + 245 * s)
-    if action in ("celebrate", "head_in_hands"):
+    if action == "namaste":
+        back_elbow = (back_shoulder[0] + 15 * s, back_shoulder[1] + 95 * s)
+        back_hand = (cx + 38 * s, shoulder_y + 92 * s)
+    elif is_walking or is_running:
+        swing_amp = 95 if is_running else 65
+        arm_swing = int(-math.sin(gait_phase) * swing_amp * s)
+        back_elbow = (back_shoulder[0] + arm_swing // 2, back_shoulder[1] + (95 if is_running else 125) * s)
+        back_hand = (back_shoulder[0] + arm_swing, back_shoulder[1] + (175 if is_running else 240) * s)
+    elif action in ("celebrate", "head_in_hands"):
         back_elbow = (back_shoulder[0] - 65 * s, back_shoulder[1] - 45 * s)
         back_hand = (head_cx - 75 * s, head_cy - 40 * s) if action == "head_in_hands" else (back_shoulder[0] - 85 * s, back_shoulder[1] - 145 * s)
+    else:
+        back_elbow = (back_shoulder[0] - 28 * s, back_shoulder[1] + 125 * s)
+        back_hand = (back_shoulder[0] - 18 * s + sway, back_shoulder[1] + 245 * s)
     draw_arm(d, back_shoulder, back_elbow, back_hand, shirt_shadow, skin_shadow, outline, s)
 
-    # 4. ഉടൽ / ഷർട്ട്
+    # 4. Torso
+    tcx = cx + torso_shift_x
+    torso_fill = skin if is_bathing else shirt
     torso_pts = [
         (cx - 96 * s + torso_shift_x, shoulder_y),
         (cx + 96 * s + torso_shift_x, shoulder_y),
         (cx + 84 * s, hip_y + 12 * s),
         (cx - 84 * s, hip_y + 12 * s),
     ]
-    d.polygon(torso_pts, fill=shirt, outline=outline)
+    d.polygon(torso_pts, fill=torso_fill, outline=outline)
     d.line(torso_pts + [torso_pts[0]], fill=outline, width=ow)
-    tcx = cx + torso_shift_x
-    d.polygon([(tcx - 42 * s, shoulder_y), (tcx, shoulder_y + 56 * s), (tcx + 42 * s, shoulder_y)], fill=collar, outline=outline)
+    if not is_bathing and not is_facing_board:
+        d.polygon([(tcx - 42 * s, shoulder_y), (tcx, shoulder_y + 56 * s), (tcx + 42 * s, shoulder_y)], fill=collar, outline=outline)
 
-    # 5. കഴുത്ത് & തല
+    # Mudramala / Rudraksha Chain
+    if mala in ("rudraksha", "tulsi", "chain") and not is_facing_board:
+        bead_c = (120, 53, 15, 255) if mala == "rudraksha" else (217, 119, 6, 255)
+        for deg in range(25, 160, 12):
+            rad = math.radians(deg)
+            bx = tcx + int(math.cos(rad) * 56 * s)
+            by = shoulder_y + int(math.sin(rad) * 86 * s)
+            d.ellipse([bx - 7 * s, by - 7 * s, bx + 7 * s, by + 7 * s], fill=bead_c, outline=outline, width=2 * s)
+        d.ellipse([tcx - 12 * s, shoulder_y + 82 * s, tcx + 12 * s, shoulder_y + 108 * s], fill=(250, 204, 21, 255), outline=outline, width=3 * s)
+
+    # Shawl / Thorthu / School Bag straps
+    if not is_bathing and shawl in ("black_thorthu", "saffron_shawl", "white_thorthu"):
+        shawl_c = (24, 24, 30, 255) if shawl == "black_thorthu" else ((234, 88, 12, 255) if shawl == "saffron_shawl" else (248, 250, 252, 255))
+        d.rounded_rectangle([tcx - 86 * s, shoulder_y - 10 * s, tcx - 32 * s, hip_y + 35 * s], radius=14 * s, fill=shawl_c, outline=outline, width=4 * s)
+        d.line([(tcx - 82 * s, hip_y + 15 * s), (tcx - 36 * s, hip_y + 15 * s)], fill=(234, 179, 8, 255), width=6 * s)
+    elif accessory == "school_bag":
+        d.line([(tcx - 56 * s, shoulder_y), (tcx - 64 * s, hip_y - 20 * s)], fill=(250, 204, 21, 255), width=14 * s)
+        d.line([(tcx + 56 * s, shoulder_y), (tcx + 64 * s, hip_y - 20 * s)], fill=(250, 204, 21, 255), width=14 * s)
+
+    # 5. Neck & Head
     d.rounded_rectangle([head_cx - 26 * s, head_cy + 92 * s, head_cx + 26 * s, shoulder_y + 18 * s], radius=14 * s, fill=skin_shadow, outline=outline, width=ow)
 
-    if hair_style == "long":
-        d.rounded_rectangle([head_cx - 116 * s, head_cy - 65 * s, head_cx + 116 * s, head_cy + 165 * s], radius=80 * s, fill=hair, outline=outline, width=ow)
-    elif hair_style == "bun":
-        d.ellipse([head_cx - 48 * s, head_cy - 175 * s, head_cx + 48 * s, head_cy - 95 * s], fill=hair, outline=outline, width=ow)
-
-    d.ellipse([head_cx - 118 * s, head_cy - 12 * s, head_cx - 82 * s, head_cy + 44 * s], fill=skin_shadow, outline=outline, width=ow)
-    d.ellipse([head_cx + 82 * s, head_cy - 12 * s, head_cx + 118 * s, head_cy + 44 * s], fill=skin_shadow, outline=outline, width=ow)
-
-    d.rounded_rectangle([head_cx - 102 * s, head_cy - 112 * s, head_cx + 102 * s, head_cy + 118 * s], radius=94 * s, fill=skin, outline=outline, width=ow)
-    cheek_rgb = (238, 108, 118) if emotion in ("happy", "laughing", "surprised") else (232, 128, 128)
-    cheek_fill = blend_rgb(skin_rgb, cheek_rgb, 0.28)
-    d.ellipse([head_cx - 78 * s, head_cy + 22 * s, head_cx - 38 * s, head_cy + 48 * s], fill=cheek_fill)
-    d.ellipse([head_cx + 38 * s, head_cy + 22 * s, head_cx + 78 * s, head_cy + 48 * s], fill=cheek_fill)
-
-    if hair_style != "bald":
-        d.pieslice([head_cx - 108 * s, head_cy - 128 * s, head_cx + 108 * s, head_cy + 12 * s], start=180, end=360, fill=hair, outline=outline, width=ow)
-        d.polygon(
-            [
-                (head_cx - 95 * s, head_cy - 58 * s),
-                (head_cx - 38 * s, head_cy - 86 * s),
-                (head_cx + 12 * s, head_cy - 52 * s),
-                (head_cx + 62 * s, head_cy - 88 * s),
-                (head_cx + 95 * s, head_cy - 58 * s),
-            ],
-            fill=hair,
-        )
-
-    # Headgear (Police cap, Crown, Chef hat, Turban, Cap)
-    if headgear == "police_cap":
-        d.pieslice([head_cx - 118 * s, head_cy - 165 * s, head_cx + 118 * s, head_cy - 65 * s], start=180, end=360, fill=(138, 90, 43, 255), outline=outline, width=ow)
-        d.rectangle([head_cx - 105 * s, head_cy - 95 * s, head_cx + 118 * s, head_cy - 75 * s], fill=(30, 41, 59, 255))
-    elif headgear == "crown":
-        d.polygon(
-            [
-                (head_cx - 85 * s, head_cy - 95 * s),
-                (head_cx - 85 * s, head_cy - 165 * s),
-                (head_cx - 42 * s, head_cy - 125 * s),
-                (head_cx, head_cy - 178 * s),
-                (head_cx + 42 * s, head_cy - 125 * s),
-                (head_cx + 85 * s, head_cy - 165 * s),
-                (head_cx + 85 * s, head_cy - 95 * s),
-            ],
-            fill=(250, 204, 21, 255),
-            outline=outline,
-        )
-    elif headgear == "chef_hat":
-        d.ellipse([head_cx - 95 * s, head_cy - 195 * s, head_cx + 95 * s, head_cy - 105 * s], fill=(255, 255, 255, 255), outline=outline, width=ow)
-        d.rectangle([head_cx - 78 * s, head_cy - 135 * s, head_cx + 78 * s, head_cy - 88 * s], fill=(255, 255, 255, 255), outline=outline, width=ow)
-    elif headgear in ("cap", "helmet"):
-        d.pieslice([head_cx - 112 * s, head_cy - 148 * s, head_cx + 112 * s, head_cy - 55 * s], start=180, end=360, fill=(220, 38, 38, 255), outline=outline, width=ow)
-
-    # കണ്ണുകൾ
-    eye_y = head_cy - 10 * s
-    for side in (-1, 1):
-        ex = head_cx + side * 42 * s
-        if blink:
-            d.arc([ex - 22 * s, eye_y - 8 * s, ex + 22 * s, eye_y + 12 * s], start=10, end=170, fill=outline, width=5 * s)
-        else:
-            d.ellipse([ex - 22 * s, eye_y - 24 * s, ex + 22 * s, eye_y + 24 * s], fill=(255, 255, 255, 255), outline=outline, width=4 * s)
-            look_x = 5 * s
-            look_y = 6 * s if action in ("point_ground", "bend_pickup", "cook_stir") else 0
-            d.ellipse([ex - 11 * s + look_x, eye_y - 12 * s + look_y, ex + 11 * s + look_x, eye_y + 12 * s + look_y], fill=(24, 22, 32, 255))
-            d.ellipse([ex - 5 * s + look_x, eye_y - 8 * s + look_y, ex + 2 * s + look_x, eye_y - 1 * s + look_y], fill=(255, 255, 255, 255))
-
-    # കണ്ണട (Glasses)
-    if accessory == "glasses" or age_group == "elderly":
-        d.ellipse([head_cx - 72 * s, eye_y - 30 * s, head_cx - 12 * s, eye_y + 30 * s], outline=(30, 30, 38, 255), width=5 * s)
-        d.ellipse([head_cx + 12 * s, eye_y - 30 * s, head_cx + 72 * s, eye_y + 30 * s], outline=(30, 30, 38, 255), width=5 * s)
-        d.line([(head_cx - 12 * s, eye_y), (head_cx + 12 * s, eye_y)], fill=(30, 30, 38, 255), width=5 * s)
-
-    # പുരികങ്ങൾ
-    brow_y = head_cy - 46 * s
-    for side in (-1, 1):
-        bx1 = head_cx + side * 20 * s
-        bx2 = head_cx + side * 64 * s
-        if emotion == "angry":
-            y1, y2 = brow_y + 8 * s, brow_y - 8 * s
-        elif emotion in ("sad", "scared"):
-            y1, y2 = brow_y - 6 * s, brow_y + 8 * s
-        elif emotion in ("surprised", "happy", "laughing"):
-            y1, y2 = brow_y - 8 * s, brow_y - 10 * s
-        else:
-            y1, y2 = brow_y, brow_y - 2 * s
-        d.line([(bx1, y1), (bx2, y2)], fill=hair, width=7 * s)
-
-    d.arc([head_cx - 8 * s, head_cy + 4 * s, head_cx + 10 * s, head_cy + 28 * s], start=290, end=110, fill=outline, width=4 * s)
-
-    # ചുണ്ടുകൾ & Lip Sync
-    my = head_cy + 62 * s
-    if is_speaking and mouth_open > 0.14:
-        open_h = int((8 + mouth_open * 24) * s)
-        open_w = int((18 + mouth_open * 14) * s)
-        d.ellipse([head_cx - open_w, my - open_h // 2, head_cx + open_w, my + open_h], fill=(153, 27, 45, 255), outline=outline, width=4 * s)
-        if mouth_open > 0.42:
-            d.pieslice([head_cx - open_w + 5 * s, my, head_cx + open_w - 5 * s, my + open_h + 3 * s], start=180, end=360, fill=(244, 114, 132, 255))
+    if is_facing_board:
+        # Back of head facing blackboard (Teacher writing on board!)
+        d.rounded_rectangle([head_cx - 104 * s, head_cy - 118 * s, head_cx + 104 * s, head_cy + 114 * s], radius=96 * s, fill=hair, outline=outline, width=ow)
+        if hair_style in ("bun", "long"):
+            d.ellipse([head_cx - 46 * s, head_cy - 155 * s, head_cx + 46 * s, head_cy - 75 * s], fill=hair, outline=outline, width=ow)
+            # Jasmine flowers (Mullappoo) on bun
+            for fx in (-26, -10, 8, 24):
+                d.ellipse([head_cx + fx * s - 8 * s, head_cy - 148 * s, head_cx + fx * s + 8 * s, head_cy - 132 * s], fill=(255, 255, 255, 255))
     else:
-        if emotion in ("happy", "laughing"):
-            d.arc([head_cx - 26 * s, my - 12 * s, head_cx + 26 * s, my + 16 * s], start=15, end=165, fill=outline, width=5 * s)
-        elif emotion in ("sad", "angry", "scared"):
-            d.arc([head_cx - 24 * s, my + 4 * s, head_cx + 24 * s, my + 24 * s], start=195, end=345, fill=outline, width=5 * s)
-        elif emotion == "surprised":
-            d.ellipse([head_cx - 12 * s, my - 6 * s, head_cx + 12 * s, my + 14 * s], fill=(153, 27, 45, 255), outline=outline, width=4 * s)
+        if hair_style == "long":
+            d.rounded_rectangle([head_cx - 116 * s, head_cy - 65 * s, head_cx + 116 * s, head_cy + 165 * s], radius=80 * s, fill=hair, outline=outline, width=ow)
+        elif hair_style == "braids":
+            # Two braided pigtails with ribbons (like schoolgirl Minnu!)
+            for side in (-1, 1):
+                bx = head_cx + side * 105 * s
+                d.rounded_rectangle([bx - 22 * s, head_cy - 10 * s, bx + 22 * s, head_cy + 175 * s], radius=18 * s, fill=hair, outline=outline, width=4 * s)
+                d.ellipse([bx - 16 * s, head_cy + 145 * s, bx + 16 * s, head_cy + 170 * s], fill=(250, 204, 21, 255))
+        elif hair_style == "bun":
+            d.ellipse([head_cx - 48 * s, head_cy - 175 * s, head_cx + 48 * s, head_cy - 95 * s], fill=hair, outline=outline, width=ow)
+            for fx in (-24, -8, 8, 24):
+                d.ellipse([head_cx + fx * s - 7 * s, head_cy - 165 * s, head_cx + fx * s + 7 * s, head_cy - 151 * s], fill=(255, 255, 255, 255))
+
+        d.ellipse([head_cx - 118 * s, head_cy - 12 * s, head_cx - 82 * s, head_cy + 44 * s], fill=skin_shadow, outline=outline, width=ow)
+        d.ellipse([head_cx + 82 * s, head_cy - 12 * s, head_cx + 118 * s, head_cy + 44 * s], fill=skin_shadow, outline=outline, width=ow)
+
+        d.rounded_rectangle([head_cx - 102 * s, head_cy - 112 * s, head_cx + 102 * s, head_cy + 118 * s], radius=94 * s, fill=skin, outline=outline, width=ow)
+
+        if beard in ("short_beard", "full_beard", "stubble"):
+            beard_c = blend_rgb(skin_rgb, hair_rgb, 0.72) if beard == "stubble" else hair
+            d.pieslice([head_cx - 98 * s, head_cy + 12 * s, head_cx + 98 * s, head_cy + 118 * s], start=15, end=165, fill=beard_c)
+
+        cheek_rgb = (238, 108, 118) if emotion in ("happy", "laughing", "surprised") else (232, 128, 128)
+        cheek_fill = blend_rgb(skin_rgb, cheek_rgb, 0.25)
+        d.ellipse([head_cx - 78 * s, head_cy + 18 * s, head_cx - 42 * s, head_cy + 42 * s], fill=cheek_fill)
+        d.ellipse([head_cx + 42 * s, head_cy + 18 * s, head_cx + 78 * s, head_cy + 42 * s], fill=cheek_fill)
+
+        if hair_style != "bald":
+            d.pieslice([head_cx - 108 * s, head_cy - 132 * s, head_cx + 108 * s, head_cy + 10 * s], start=180, end=360, fill=hair, outline=outline, width=ow)
+            if hair_style in ("wavy", "curly"):
+                for cx_puff in (-72, -36, 0, 36, 72):
+                    d.ellipse([head_cx + cx_puff * s - 28 * s, head_cy - 134 * s, head_cx + cx_puff * s + 28 * s, head_cy - 78 * s], fill=hair)
+            elif hair_style == "side_part":
+                d.polygon([(head_cx - 98 * s, head_cy - 54 * s), (head_cx - 25 * s, head_cy - 102 * s), (head_cx + 98 * s, head_cy - 62 * s)], fill=hair)
+            else:
+                d.polygon(
+                    [
+                        (head_cx - 95 * s, head_cy - 58 * s),
+                        (head_cx - 38 * s, head_cy - 86 * s),
+                        (head_cx + 12 * s, head_cy - 52 * s),
+                        (head_cx + 62 * s, head_cy - 88 * s),
+                        (head_cx + 95 * s, head_cy - 58 * s),
+                    ],
+                    fill=hair,
+                )
+
+        # Tilak / Bindi
+        if tilak in ("bhasmam_chandanam", "bhasmam"):
+            for ty_off in (-72, -62, -52):
+                d.line([(head_cx - 34 * s, head_cy + ty_off * s), (head_cx + 34 * s, head_cy + ty_off * s)], fill=(255, 255, 255, 245), width=4 * s)
+            if tilak == "bhasmam_chandanam":
+                d.ellipse([head_cx - 11 * s, head_cy - 74 * s, head_cx + 11 * s, head_cy - 50 * s], fill=(250, 204, 21, 255))
+                d.ellipse([head_cx - 5 * s, head_cy - 68 * s, head_cx + 5 * s, head_cy - 56 * s], fill=(220, 38, 38, 255))
+        elif tilak == "chandanam":
+            d.ellipse([head_cx - 12 * s, head_cy - 74 * s, head_cx + 12 * s, head_cy - 50 * s], fill=(250, 204, 21, 255))
+        elif tilak == "kumkum" or (gender == "female" and age_group != "child"):
+            d.ellipse([head_cx - 9 * s, head_cy - 66 * s, head_cx + 9 * s, head_cy - 48 * s], fill=(220, 38, 38, 255))
+
+        if headgear == "police_cap":
+            d.pieslice([head_cx - 118 * s, head_cy - 165 * s, head_cx + 118 * s, head_cy - 65 * s], start=180, end=360, fill=(138, 90, 43, 255), outline=outline, width=ow)
+            d.rectangle([head_cx - 105 * s, head_cy - 95 * s, head_cx + 118 * s, head_cy - 75 * s], fill=(30, 41, 59, 255))
+        elif headgear == "crown":
+            d.polygon(
+                [
+                    (head_cx - 85 * s, head_cy - 95 * s),
+                    (head_cx - 85 * s, head_cy - 165 * s),
+                    (head_cx - 42 * s, head_cy - 125 * s),
+                    (head_cx, head_cy - 178 * s),
+                    (head_cx + 42 * s, head_cy - 125 * s),
+                    (head_cx + 85 * s, head_cy - 165 * s),
+                    (head_cx + 85 * s, head_cy - 95 * s),
+                ],
+                fill=(250, 204, 21, 255),
+                outline=outline,
+            )
+
+        eye_y = head_cy - 10 * s
+        for side in (-1, 1):
+            ex = head_cx + side * 42 * s
+            if blink or action == "namaste" or emotion == "laughing":
+                if action == "namaste" or emotion == "laughing":
+                    d.arc([ex - 22 * s, eye_y - 12 * s, ex + 22 * s, eye_y + 14 * s], start=190, end=350, fill=outline, width=5 * s)
+                else:
+                    d.arc([ex - 22 * s, eye_y - 8 * s, ex + 22 * s, eye_y + 12 * s], start=10, end=170, fill=outline, width=5 * s)
+            else:
+                d.ellipse([ex - 22 * s, eye_y - 24 * s, ex + 22 * s, eye_y + 24 * s], fill=(255, 255, 255, 255), outline=outline, width=4 * s)
+                look_x = 5 * s
+                look_y = 6 * s if action in ("point_ground", "bend_pickup", "cook_stir", "hold_item") else 0
+                d.ellipse([ex - 11 * s + look_x, eye_y - 12 * s + look_y, ex + 11 * s + look_x, eye_y + 12 * s + look_y], fill=(24, 22, 32, 255))
+                d.ellipse([ex - 5 * s + look_x, eye_y - 8 * s + look_y, ex + 2 * s + look_x, eye_y - 1 * s + look_y], fill=(255, 255, 255, 255))
+
+        if accessory == "glasses" or age_group == "elderly":
+            d.ellipse([head_cx - 72 * s, eye_y - 30 * s, head_cx - 12 * s, eye_y + 30 * s], outline=(30, 30, 38, 255), width=5 * s)
+            d.ellipse([head_cx + 12 * s, eye_y - 30 * s, head_cx + 72 * s, eye_y + 30 * s], outline=(30, 30, 38, 255), width=5 * s)
+            d.line([(head_cx - 12 * s, eye_y), (head_cx + 12 * s, eye_y)], fill=(30, 30, 38, 255), width=5 * s)
+
+        brow_y = head_cy - 44 * s
+        for side in (-1, 1):
+            bx1 = head_cx + side * 20 * s
+            bx2 = head_cx + side * 64 * s
+            if emotion == "angry":
+                y1, y2 = brow_y + 8 * s, brow_y - 8 * s
+            elif emotion in ("sad", "scared"):
+                y1, y2 = brow_y - 6 * s, brow_y + 8 * s
+            else:
+                y1, y2 = brow_y - 4 * s, brow_y - 6 * s
+            d.line([(bx1, y1), (bx2, y2)], fill=hair, width=7 * s)
+
+        d.arc([head_cx - 8 * s, head_cy + 4 * s, head_cx + 10 * s, head_cy + 28 * s], start=290, end=110, fill=outline, width=4 * s)
+
+        my = head_cy + 62 * s
+        if is_speaking and mouth_open > 0.14:
+            open_h = int((8 + mouth_open * 24) * s)
+            open_w = int((18 + mouth_open * 14) * s)
+            d.ellipse([head_cx - open_w, my - open_h // 2, head_cx + open_w, my + open_h], fill=(153, 27, 45, 255), outline=outline, width=4 * s)
+            if mouth_open > 0.42:
+                d.pieslice([head_cx - open_w + 5 * s, my, head_cx + open_w - 5 * s, my + open_h + 3 * s], start=180, end=360, fill=(244, 114, 132, 255))
         else:
-            d.line([(head_cx - 20 * s, my + 3 * s), (head_cx + 20 * s, my + 3 * s)], fill=outline, width=5 * s)
+            if emotion in ("happy", "laughing") or action == "namaste":
+                d.arc([head_cx - 28 * s, my - 12 * s, head_cx + 28 * s, my + 18 * s], start=15, end=165, fill=outline, width=5 * s)
+            elif emotion in ("sad", "angry", "scared"):
+                d.arc([head_cx - 24 * s, my + 4 * s, head_cx + 24 * s, my + 24 * s], start=195, end=345, fill=outline, width=5 * s)
+            else:
+                d.line([(head_cx - 20 * s, my + 3 * s), (head_cx + 20 * s, my + 3 * s)], fill=outline, width=5 * s)
 
-    if accessory == "mustache" or (gender == "male" and age_group == "elderly"):
-        d.arc([head_cx - 32 * s, head_cy + 38 * s, head_cx + 32 * s, head_cy + 62 * s], start=190, end=350, fill=hair, width=8 * s)
+        if accessory == "mustache" or beard in ("short_beard", "full_beard") or (gender == "male" and age_group == "elderly"):
+            d.arc([head_cx - 32 * s, head_cy + 38 * s, head_cx + 32 * s, head_cy + 62 * s], start=190, end=350, fill=hair, width=8 * s)
 
-    if accessory == "stethoscope":
-        d.arc([tcx - 52 * s, shoulder_y + 10 * s, tcx + 52 * s, shoulder_y + 125 * s], start=0, end=180, fill=(30, 41, 59, 255), width=8 * s)
-        d.ellipse([tcx - 14 * s, shoulder_y + 115 * s, tcx + 14 * s, shoulder_y + 143 * s], fill=(148, 163, 184, 255), outline=outline, width=3 * s)
-
-    # 6. മുൻവശത്തെ പ്രധാന കൈ
+    # 6. Front Arm (All Universal Actions!)
     front_shoulder = (cx + 76 * s + torso_shift_x, shoulder_y + 24 * s)
     pocket_pos = (cx + 58 * s, hip_y + 38 * s)
+    arm_sleeve = skin if is_bathing else shirt
 
-    if action in ("hold_item", "hold_phone"):
+    if action == "raise_hand":
+        # കൈ ഉയർത്തി ഉത്തരം പറയുന്നു (Raising hand straight up!)
+        front_elbow = (front_shoulder[0] + 45 * s, front_shoulder[1] - 95 * s)
+        front_hand = (front_shoulder[0] + 55 * s, head_cy - 135 * s)
+    elif action == "write_board":
+        # ബോർഡിൽ എഴുതുന്നു (Writing on blackboard)
+        scrib = int(math.sin(global_frame * 0.45) * 32 * s)
+        front_elbow = (front_shoulder[0] + 68 * s, front_shoulder[1] - 55 * s)
+        front_hand = (front_shoulder[0] + 95 * s + scrib, head_cy - 45 * s)
+    elif action == "whisper_cover":
+        # വായ പൊത്തി ചിരിക്കുന്നു / രഹസ്യം പറയുന്നു (Hand beside mouth stifling laugh!)
+        front_elbow = (front_shoulder[0] + 74 * s, front_shoulder[1] + 25 * s)
+        front_hand = (head_cx + 38 * s, head_cy + 62 * s)
+    elif action == "eat_food":
+        # ഭക്ഷണം കഴിക്കുന്നു
+        bite = int(abs(math.sin(global_frame * 0.35)) * 75 * s)
+        front_elbow = (front_shoulder[0] + 72 * s, front_shoulder[1] + 55 * s)
+        front_hand = (head_cx + 36 * s, head_cy + 135 * s - bite)
+    elif action == "namaste":
+        front_elbow = (front_shoulder[0] + 35 * s, front_shoulder[1] + 95 * s)
+        front_hand = (cx + 46 * s, shoulder_y + 88 * s)
+    elif action == "apply_tilak":
+        front_elbow = (front_shoulder[0] + 72 * s, front_shoulder[1] + 15 * s)
+        front_hand = (head_cx + 24 * s, head_cy - 56 * s)
+    elif action == "bathe_pond":
+        splash_lift = int(abs(math.sin(global_frame * 0.35)) * 120 * s)
+        front_elbow = (front_shoulder[0] + 65 * s, front_shoulder[1] + 45 * s - splash_lift // 2)
+        front_hand = (head_cx + 55 * s, head_cy + 45 * s - splash_lift)
+    elif is_walking or is_running:
+        swing_amp = 95 if is_running else 65
+        arm_swing = int(math.sin(gait_phase) * swing_amp * s)
+        front_elbow = (front_shoulder[0] + arm_swing // 2, front_shoulder[1] + (95 if is_running else 125) * s)
+        front_hand = (front_shoulder[0] + arm_swing, front_shoulder[1] + (175 if is_running else 240) * s)
+    elif action in ("hold_item", "hold_phone", "wake_up_bed"):
         front_elbow = (front_shoulder[0] + 72 * s, front_shoulder[1] + 75 * s)
         front_hand = (front_shoulder[0] + 115 * s, front_shoulder[1] - 10 * s)
     elif action == "head_in_hands":
         front_elbow = (front_shoulder[0] + 78 * s, front_shoulder[1] - 25 * s)
         front_hand = (head_cx + 75 * s, head_cy - 40 * s)
-    elif action == "cook_stir":
-        stir = int(math.sin(global_frame * 0.45) * 28 * s)
-        front_elbow = (front_shoulder[0] + 85 * s, front_shoulder[1] + 55 * s)
-        front_hand = (front_shoulder[0] + 155 * s + stir, front_shoulder[1] + 40 * s)
-    elif action == "taste_spicy":
-        front_elbow = (front_shoulder[0] + 72 * s, front_shoulder[1] + 25 * s)
-        front_hand = (head_cx + 42 * s, head_cy + 75 * s)
     elif action == "bend_pickup":
         reach_y = int((shoulder_y + 245 + bend_factor * 265) * s)
         reach_x = int((front_shoulder[0] + 65 + bend_factor * 85) * s)
@@ -952,7 +1267,18 @@ def render_full_body_character(
         front_elbow = (front_shoulder[0] + 24 * s, front_shoulder[1] + 125 * s)
         front_hand = (front_shoulder[0] + 18 * s - sway, front_shoulder[1] + 242 * s)
 
-    draw_arm(d, front_shoulder, front_elbow, front_hand, shirt, skin, outline, s)
+    draw_arm(d, front_shoulder, front_elbow, front_hand, arm_sleeve, skin, outline, s)
+
+    # Pond Water Immersion + Splash Droplets
+    if is_bathing:
+        water_line_y = hip_y - 10 * s
+        d.rectangle([0, water_line_y, w, h], fill=(28, 116, 178, 225))
+        d.line([(80 * s, water_line_y), (w - 80 * s, water_line_y)], fill=(186, 230, 253, 255), width=8 * s)
+        for di in range(8):
+            ang = (di / 8.0) * math.pi + (global_frame * 0.25)
+            dx = head_cx + int(math.cos(ang) * (135 + (global_frame * 7 + di * 19) % 55) * s)
+            dy = head_cy + int(math.sin(ang) * 95 * s)
+            d.ellipse([dx - 8 * s, dy - 10 * s, dx + 8 * s, dy + 10 * s], fill=(186, 230, 253, 230))
 
     final_sprite = canvas.resize((640, 1280), resample=Image.Resampling.LANCZOS)
     hx_1x = front_hand[0] // s
@@ -975,9 +1301,9 @@ def draw_character_name_tag(
     is_ai: bool,
     font_tag: ImageFont.FreeTypeFont,
 ):
-    if not name_text:
+    clean_name = strip_unsupported_glyphs(name_text)[:16]
+    if not clean_name:
         return
-    clean_name = name_text.strip()[:16]
     bbox = overlay_draw.textbbox((0, 0), clean_name, font=font_tag)
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
@@ -1001,17 +1327,53 @@ def draw_character_name_tag(
     overlay_draw.text(((x1 + x2) // 2, (y1 + y2) // 2), clean_name, font=font_tag, fill=(255, 255, 255, 255), anchor="mm")
 
 
+def apply_ambient_effects(
+    frame: Image.Image,
+    global_frame: int,
+    nostalgia: bool = False,
+    rain: bool = False,
+    sparkles: bool = False,
+) -> Image.Image:
+    """സിനിമയിലെന്നപോലെ പൊടിപടലങ്ങൾ, മഴ, നൊസ്റ്റാൾജിയ ലൈറ്റിംഗ് എന്നിവ ചേർക്കുന്നു"""
+    if nostalgia:
+        arr = np.asarray(frame, dtype=np.float32)
+        arr[:, :, 0] = np.clip(arr[:, :, 0] * 1.08 + 12, 0, 255)
+        arr[:, :, 1] = np.clip(arr[:, :, 1] * 1.02 + 6, 0, 255)
+        arr[:, :, 2] = np.clip(arr[:, :, 2] * 0.84, 0, 255)
+        frame = Image.fromarray(arr.astype(np.uint8))
+
+    overlay = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay)
+
+    if rain:
+        for ri in range(28):
+            rx = ((ri * 137 + global_frame * 14) % (WIDTH + 100)) - 50
+            ry = ((ri * 251 + global_frame * 34) % (HEIGHT + 100)) - 50
+            d.line([(rx, ry), (rx - 14, ry + 48)], fill=(219, 234, 254, 155), width=3)
+
+    if sparkles:
+        for si in range(14):
+            sx = int((math.sin(si * 2.1 + global_frame * 0.03) * 0.42 + 0.5) * WIDTH)
+            sy = int(((si * 173 - global_frame * 4) % (HEIGHT - 300)) + 150)
+            sr = 5 + (si % 4) * 2
+            alpha = int(120 + 110 * math.sin(global_frame * 0.15 + si))
+            d.ellipse([sx - sr, sy - sr, sx + sr, sy + sr], fill=(254, 240, 138, max(30, alpha)))
+
+    return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
+
+
 def draw_opening_text_hook(
     frame: Image.Image,
     hook_text: str,
     font_hook: ImageFont.FreeTypeFont,
 ) -> Image.Image:
-    if not hook_text:
+    clean = strip_unsupported_glyphs(hook_text)
+    if not clean:
         return frame
     overlay = Image.new("RGBA", frame.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(overlay)
 
-    wrapped = textwrap.fill(hook_text.strip(), width=28)
+    wrapped = textwrap.fill(clean, width=28)
     lines = wrapped.split("\n")[:2]
     line_h = 54
     box_h = len(lines) * line_h + 34
@@ -1038,24 +1400,26 @@ def draw_end_screen_overlay(
     font_title: ImageFont.FreeTypeFont,
     font_sub: ImageFont.FreeTypeFont,
 ) -> Image.Image:
+    clean_end = strip_unsupported_glyphs(end_text) or "അടുത്ത കഥയ്ക്കായി ചാനൽ സബ്സ്ക്രൈബ് ചെയ്യൂ!"
     overlay = Image.new("RGBA", frame.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(overlay)
 
     d.rounded_rectangle([70, 1480, WIDTH - 70, 1820], radius=34, fill=(15, 23, 42, 225), outline=(56, 189, 248, 255), width=5)
-    wrapped = textwrap.fill(end_text.strip(), width=28)
+    wrapped = textwrap.fill(clean_end, width=28)
     lines = wrapped.split("\n")[:2]
     yc = 1535
     for line in lines:
         d.text((WIDTH // 2, yc), line, font=font_title, fill=(255, 255, 255, 255), anchor="ma")
         yc += 62
 
-    d.rounded_rectangle([WIDTH // 2 - 210, 1705, WIDTH // 2 + 210, 1785], radius=40, fill=(220, 38, 38, 255), outline=(255, 255, 255, 255), width=4)
-    d.text((WIDTH // 2, 1745), "🔔 SUBSCRIBE FOR MORE!", font=font_sub, fill=(255, 255, 255, 255), anchor="mm")
+    d.rounded_rectangle([WIDTH // 2 - 230, 1705, WIDTH // 2 + 230, 1785], radius=40, fill=(220, 38, 38, 255), outline=(255, 255, 255, 255), width=4)
+    d.text((WIDTH // 2, 1745), "സബ്സ്ക്രൈബ് ചെയ്യൂ!", font=font_sub, fill=(255, 255, 255, 255), anchor="mm")
 
     return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
 
 
-def generate_soft_bgm(total_seconds: float, bgm_wav_path: str):
+def generate_soft_bgm_and_sfx(timeline: list, total_seconds: float, bgm_wav_path: str):
+    """പശ്ചാത്തല സംഗീതവും സീനുകൾക്കനുസരിച്ചുള്ള സൗണ്ട് ഇഫക്റ്റുകളും (Bell, Splash, Pop, Chime) നിർമ്മിക്കുന്നു"""
     sr = 24000
     n_samples = int(total_seconds * sr)
     t = np.linspace(0, total_seconds, n_samples, endpoint=False)
@@ -1074,11 +1438,35 @@ def generate_soft_bgm(total_seconds: float, bgm_wav_path: str):
         freq = notes[i % len(notes)]
         env = np.exp(-3.2 * seg_t) * (1.0 - np.exp(-40.0 * seg_t))
         tone = (np.sin(2 * np.pi * freq * seg_t) + 0.25 * np.sin(4 * np.pi * freq * seg_t)) * env
-        audio[start_idx:end_idx] += tone * 0.045
+        audio[start_idx:end_idx] += tone * 0.042
 
-    audio += 0.015 * np.sin(2 * np.pi * 130.81 * t)
+    audio += 0.014 * np.sin(2 * np.pi * 130.81 * t)
+
+    # Scene-aware subtle SFX triggers
+    cursor_sec = 0.0
+    for sc, env_frames in timeline:
+        sc_dur = len(env_frames) / float(FPS)
+        sfx = str(sc.get("sfx", "none")).lower().strip()
+        s_idx = int(cursor_sec * sr)
+        if sfx in ("bell", "alarm", "chime") and s_idx < n_samples:
+            dur_s = min(n_samples - s_idx, int(0.8 * sr))
+            st = np.arange(dur_s, dtype=np.float32) / sr
+            bell = (np.sin(2 * np.pi * 880.0 * st) + 0.5 * np.sin(2 * np.pi * 1760.0 * st)) * np.exp(-4.5 * st)
+            audio[s_idx:s_idx + dur_s] += bell * 0.09
+        elif sfx == "pop" and s_idx < n_samples:
+            dur_s = min(n_samples - s_idx, int(0.18 * sr))
+            st = np.arange(dur_s, dtype=np.float32) / sr
+            sweep = np.sin(2 * np.pi * (320.0 + 900.0 * st) * st) * np.exp(-18.0 * st)
+            audio[s_idx:s_idx + dur_s] += sweep * 0.11
+        elif sfx == "splash" and s_idx < n_samples:
+            dur_s = min(n_samples - s_idx, int(0.65 * sr))
+            st = np.arange(dur_s, dtype=np.float32) / sr
+            rng = np.random.default_rng(7)
+            noise = rng.normal(0, 1, dur_s).astype(np.float32) * np.exp(-5.0 * st)
+            audio[s_idx:s_idx + dur_s] += noise * 0.06
+        cursor_sec += sc_dur
+
     pcm16 = np.clip(audio * 32767.0, -32768, 32767).astype(np.int16)
-
     with wave.open(bgm_wav_path, "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
@@ -1091,6 +1479,7 @@ def render_cartoon_video(
     temp_dir: str,
     output_mp4: str,
     character_cast: dict = None,
+    story_mode: str = "NARRATION",
     end_screen_text: str = "",
     text_hook: str = "",
 ):
@@ -1100,11 +1489,12 @@ def render_cartoon_video(
     font_tag = load_malayalam_font(28)
     font_hook = load_malayalam_font(38)
     font_end_title = load_malayalam_font(40)
-    font_end_sub = load_malayalam_font(30)
+    font_end_sub = load_malayalam_font(32)
+    font_insert_big = load_malayalam_font(64)
 
     master_voice_wav = os.path.join(temp_dir, "master_voice.wav")
     sr = 24000
-    pause_samples = np.zeros(int(sr * 0.20), dtype=np.int16)
+    pause_samples = np.zeros(int(sr * 0.22), dtype=np.int16)
     all_pcm = []
     timeline = []
 
@@ -1114,7 +1504,7 @@ def render_cartoon_video(
             frames = w.readframes(w.getnframes())
         pcm = np.frombuffer(frames, dtype=np.int16)
         envelope = extract_lip_sync_envelope(wav_path, fps=FPS)
-        extra_frames = int(round(0.20 * FPS))
+        extra_frames = int(round(0.22 * FPS))
         full_env = envelope + [0.0] * extra_frames
         timeline.append((sc, full_env))
         all_pcm.append(pcm)
@@ -1129,7 +1519,7 @@ def render_cartoon_video(
 
     total_duration = len(combined_pcm) / float(sr)
     bgm_wav = os.path.join(temp_dir, "bgm.wav")
-    generate_soft_bgm(total_duration + 0.5, bgm_wav)
+    generate_soft_bgm_and_sfx(timeline, total_duration + 0.5, bgm_wav)
 
     ffmpeg_cmd = [
         "ffmpeg",
@@ -1142,7 +1532,7 @@ def render_cartoon_video(
         "-i", "-",
         "-i", master_voice_wav,
         "-i", bgm_wav,
-        "-filter_complex", "[1:a]volume=1.0[v];[2:a]volume=0.22[b];[v][b]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+        "-filter_complex", "[1:a]volume=1.0[v];[2:a]volume=0.24[b];[v][b]amix=inputs=2:duration=first:dropout_transition=2[aout]",
         "-map", "0:v",
         "-map", "[aout]",
         "-c:v", "libx264",
@@ -1162,18 +1552,21 @@ def render_cartoon_video(
 
     try:
         for sc_idx, (sc, envelope) in enumerate(timeline):
+            framing = str(sc.get("framing", "two_shot")).lower().strip()
             bg_spec = sc.get("bg_spec") or {}
             bg_key = str(bg_spec.get("setting_name", f"scene_{sc_idx}")).lower().strip()
             if bg_key not in bg_cache:
                 bg_cache[bg_key] = create_dynamic_background(bg_spec)
             bg_full = bg_cache[bg_key]
 
-            left_id = str(sc.get("left_char_id", "char1")).strip()
-            right_id = str(sc.get("right_char_id", "char2")).strip()
+            left_id = str(sc.get("left_char_id", "char_1")).strip()
+            right_id = str(sc.get("right_char_id", "none")).strip()
+            third_id = str(sc.get("third_char_id", "none")).strip()
             speaker_id = str(sc.get("speaker_id", left_id)).strip()
 
             left_spec = character_cast.get(left_id, {"entity_kind": "human", "name": left_id})
-            right_spec = character_cast.get(right_id, {"entity_kind": "human", "name": right_id})
+            right_spec = character_cast.get(right_id, {"entity_kind": "human", "name": right_id}) if right_id != "none" else {}
+            third_spec = character_cast.get(third_id, {"entity_kind": "human", "name": third_id}) if third_id != "none" else {}
 
             left_name = str(sc.get("left_name") or left_spec.get("name", "")).strip()
             right_name = str(sc.get("right_name") or right_spec.get("name", "")).strip()
@@ -1183,147 +1576,283 @@ def render_cartoon_video(
             prop_spec = sc.get("prop_spec") or {"name": "none"}
             prop_state = str(sc.get("prop_state", "none")).lower().strip()
             shot = str(sc.get("shot", "full_body")).lower().strip()
+            insert_spec = sc.get("insert_spec") or {}
+            nostalgia = bool(sc.get("nostalgia", False))
+            rain = ("rain" in bg_key) or bool(sc.get("rain", False))
+            sparkles = (emotion == "celebrate") or (action in ("celebrate", "namaste")) or bool(sc.get("sparkles", False))
 
+            is_narration_voice = (story_mode == "NARRATION")
             n_frames = len(envelope)
+
             for f_idx in range(n_frames):
                 progress = f_idx / float(max(1, n_frames - 1))
                 ease = progress * progress * (3 - 2 * progress)
-
-                base_zoom = 1.24 if shot == "medium" else 1.0
-                zoom = base_zoom + 0.05 * ease
-                crop_w = int(WIDTH / zoom)
-                crop_h = int(HEIGHT / zoom)
-
-                pan_shift = -30 if speaker_id == left_id else (30 if speaker_id == right_id else 0)
-                cx_bg = (bg_full.width // 2) + int(pan_shift * ease)
-                cy_bg = (bg_full.height // 2) - (130 if shot == "medium" else 0)
-                x1 = max(0, min(bg_full.width - crop_w, cx_bg - crop_w // 2))
-                y1 = max(0, min(bg_full.height - crop_h, cy_bg - crop_h // 2))
-
-                frame = bg_full.crop((x1, y1, x1 + crop_w, y1 + crop_h)).resize(
-                    (WIDTH, HEIGHT), resample=Image.Resampling.BILINEAR
-                )
-
-                char_mult = 1.22 if shot == "medium" else 0.96
-                ground_foot_y = 2050 if shot == "medium" else 1715
-
                 blink = (global_frame % 95) in (0, 1, 2)
                 mouth_val = envelope[f_idx]
 
-                left_hand_screen = (360, 1180)
-                right_hand_screen = (720, 1180)
-                tag_layer = Image.new("RGBA", frame.size, (0, 0, 0, 0))
-                td = ImageDraw.Draw(tag_layer)
-
-                # ഇടതുവശത്തെ കഥാപാത്രം / ജീവി / റോബോട്ട്
-                if left_id and left_id != "none":
-                    l_speaking = speaker_id == left_id
-                    l_emo = emotion if l_speaking else "neutral"
-                    l_kind = str(left_spec.get("entity_kind", "human")).lower()
-                    l_act = action if l_speaking else ("glitch" if l_kind in ("robot", "ai") and action == "glitch" else "idle")
-                    l_sprite, l_hand, l_head_top = render_full_body_character(
-                        char_spec=left_spec,
-                        emotion=l_emo,
-                        mouth_open=mouth_val if l_speaking else 0.0,
-                        blink=blink,
-                        is_speaking=l_speaking,
-                        action=l_act,
-                        action_progress=progress,
+                if framing == "closeup_insert":
+                    frame = render_closeup_insert(
+                        insert_spec=insert_spec,
                         global_frame=global_frame,
-                        flip_x=False,
+                        font_title=font_insert_big,
+                        font_sub=font_hook,
                     )
-                    base_scale = float(left_spec.get("scale", 1.0))
-                    scale = max(0.65, min(1.25, base_scale)) * char_mult
-                    sw, sh = int(l_sprite.width * scale), int(l_sprite.height * scale)
-                    l_resized = l_sprite.resize((sw, sh), resample=Image.Resampling.LANCZOS)
-                    paste_x = -20 if shot == "medium" else 10
-                    paste_y = ground_foot_y - int(1210 * scale)
-                    frame.paste(l_resized, (paste_x, paste_y), l_resized)
-                    left_hand_screen = (paste_x + int(l_hand[0] * scale), paste_y + int(l_hand[1] * scale))
-
-                    if left_name:
-                        draw_character_name_tag(
-                            td,
-                            center_x=paste_x + sw // 2,
-                            top_y=paste_y + int(l_head_top * scale),
-                            name_text=left_name,
-                            is_speaking=l_speaking,
-                            is_ai=l_kind in ("robot", "ai"),
-                            font_tag=font_tag,
+                elif framing == "split_3":
+                    # 3-panel vertical split screen (3 friends in 3 places!)
+                    frame = Image.new("RGB", (WIDTH, HEIGHT), (20, 24, 36))
+                    panel_h = HEIGHT // 3
+                    panel_specs = [
+                        (left_id, left_spec, "bedroom_dawn"),
+                        (right_id if right_id != "none" else left_id, right_spec if right_id != "none" else left_spec, "night_sky"),
+                        (third_id if third_id != "none" else left_id, third_spec if third_id != "none" else left_spec, "village_road"),
+                    ]
+                    for p_i, (cid, cspec, p_bg_name) in enumerate(panel_specs):
+                        if p_bg_name not in bg_cache:
+                            bg_cache[p_bg_name] = create_dynamic_background({"setting_name": p_bg_name})
+                        p_bg = bg_cache[p_bg_name].crop((100, 220, 1180, 860)).resize((WIDTH, panel_h), Image.Resampling.BILINEAR)
+                        spr, _, _ = render_full_body_character(
+                            char_spec=cspec,
+                            emotion="happy",
+                            mouth_open=0.0,
+                            blink=((global_frame + p_i * 25) % 95) in (0, 1, 2),
+                            is_speaking=False,
+                            action="hold_item",
+                            action_progress=progress,
+                            global_frame=global_frame,
+                            flip_x=(p_i == 1),
                         )
+                        sw, sh = int(spr.width * 0.92), int(spr.height * 0.92)
+                        spr_r = spr.resize((sw, sh), Image.Resampling.LANCZOS)
+                        p_bg.paste(spr_r, ((WIDTH - sw) // 2, -60), spr_r)
+                        frame.paste(p_bg, (0, p_i * panel_h))
+                        if p_i > 0:
+                            d_sp = ImageDraw.Draw(frame)
+                            d_sp.line([(0, p_i * panel_h), (WIDTH, p_i * panel_h)], fill=(15, 23, 42), width=10)
+                else:
+                    base_zoom = 1.22 if shot == "medium" else 1.0
+                    zoom = base_zoom + 0.05 * ease
+                    crop_w = int(WIDTH / zoom)
+                    crop_h = int(HEIGHT / zoom)
 
-                # വലതുവശത്തെ കഥാപാത്രം / ജീവി / റോബോട്ട്
-                if right_id and right_id != "none" and right_id != left_id:
-                    r_speaking = speaker_id == right_id
-                    r_emo = emotion if r_speaking else "neutral"
-                    r_kind = str(right_spec.get("entity_kind", "human")).lower()
-                    r_act = action if r_speaking else ("glitch" if r_kind in ("robot", "ai") and action == "glitch" else "idle")
-                    r_sprite, r_hand, r_head_top = render_full_body_character(
-                        char_spec=right_spec,
-                        emotion=r_emo,
-                        mouth_open=mouth_val if r_speaking else 0.0,
-                        blink=((global_frame + 32) % 95) in (0, 1, 2),
-                        is_speaking=r_speaking,
-                        action=r_act,
-                        action_progress=progress,
-                        global_frame=global_frame,
-                        flip_x=True,
+                    pan_shift = 0 if framing in ("solo_center", "group_walk", "bench_group") else (-30 if speaker_id == left_id else 30)
+                    cx_bg = (bg_full.width // 2) + int(pan_shift * ease)
+                    cy_bg = (bg_full.height // 2) - (130 if shot == "medium" else 0)
+                    x1 = max(0, min(bg_full.width - crop_w, cx_bg - crop_w // 2))
+                    y1 = max(0, min(bg_full.height - crop_h, cy_bg - crop_h // 2))
+
+                    frame = bg_full.crop((x1, y1, x1 + crop_w, y1 + crop_h)).resize(
+                        (WIDTH, HEIGHT), resample=Image.Resampling.BILINEAR
                     )
-                    base_scale = float(right_spec.get("scale", 1.0))
-                    scale = max(0.65, min(1.25, base_scale)) * char_mult
-                    sw, sh = int(r_sprite.width * scale), int(r_sprite.height * scale)
-                    r_resized = r_sprite.resize((sw, sh), resample=Image.Resampling.LANCZOS)
-                    paste_x = WIDTH - sw + (20 if shot == "medium" else -10)
-                    paste_y = ground_foot_y - int(1210 * scale)
-                    frame.paste(r_resized, (paste_x, paste_y), r_resized)
-                    right_hand_screen = (paste_x + int(r_hand[0] * scale), paste_y + int(r_hand[1] * scale))
 
-                    if right_name:
-                        draw_character_name_tag(
-                            td,
-                            center_x=paste_x + sw // 2,
-                            top_y=paste_y + int(r_head_top * scale),
-                            name_text=right_name,
-                            is_speaking=r_speaking,
-                            is_ai=r_kind in ("robot", "ai"),
-                            font_tag=font_tag,
-                        )
+                    char_mult = 1.20 if shot == "medium" else 0.96
+                    ground_foot_y = 2040 if shot == "medium" else 1715
+                    if action == "wake_up_bed":
+                        ground_foot_y = 1620
 
-                frame = Image.alpha_composite(frame.convert("RGBA"), tag_layer).convert("RGB")
+                    left_hand_screen = (540, 1180)
+                    right_hand_screen = (720, 1180)
+                    tag_layer = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+                    td = ImageDraw.Draw(tag_layer)
 
-                # Dynamic Story Object / Prop (ഏത് വസ്തുവും തത്സമയം വരയ്ക്കുന്നു)
-                prop_name = str(prop_spec.get("name", "none")).lower().strip()
-                if prop_name and prop_name != "none" and prop_state != "none":
-                    prop_layer = Image.new("RGBA", frame.size, (0, 0, 0, 0))
-                    pd = ImageDraw.Draw(prop_layer)
-                    spk_hand = left_hand_screen if speaker_id == left_id else right_hand_screen
-                    lst_hand = right_hand_screen if speaker_id == left_id else left_hand_screen
-                    phase = global_frame / float(FPS)
+                    if framing == "group_walk":
+                        # 3 to 5 characters walking/running forward together in formation!
+                        group_ids = [cid for cid in (left_id, right_id, third_id) if cid and cid != "none"]
+                        if not group_ids:
+                            group_ids = [left_id]
+                        while len(group_ids) < 3:
+                            group_ids.append(group_ids[0])
+                        x_slots = [170, 540, 910]
+                        run_zoom = 0.84 + 0.14 * ease
+                        for gi, (cid, sx_center) in enumerate(zip(group_ids[:3], x_slots)):
+                            cspec = character_cast.get(cid, left_spec)
+                            g_act = "run" if action == "run" else "walk"
+                            spr, _, _ = render_full_body_character(
+                                char_spec=cspec,
+                                emotion="happy",
+                                mouth_open=0.0,
+                                blink=((global_frame + gi * 22) % 95) in (0, 1, 2),
+                                is_speaking=False,
+                                action=g_act,
+                                action_progress=progress,
+                                global_frame=global_frame + gi * 7,
+                                flip_x=(gi == 2),
+                            )
+                            sc_g = float(cspec.get("scale", 0.96)) * run_zoom
+                            sw, sh = int(spr.width * sc_g), int(spr.height * sc_g)
+                            spr_r = spr.resize((sw, sh), Image.Resampling.LANCZOS)
+                            px = sx_center - sw // 2
+                            py = ground_foot_y - int(1210 * sc_g) + int(ease * 80)
+                            frame.paste(spr_r, (px, py), spr_r)
 
-                    if prop_state == "ground":
-                        if action == "bend_pickup" and progress > 0.52:
-                            draw_dynamic_prop(pd, prop_spec, spk_hand[0], spk_hand[1], scale=1.15, phase=phase)
+                    elif framing == "bench_group":
+                        # 2 or 3 friends seated at a classroom wooden bench/desk!
+                        bench_ids = [cid for cid in (left_id, right_id, third_id) if cid and cid != "none"]
+                        if len(bench_ids) == 1:
+                            x_slots = [540]
+                        elif len(bench_ids) == 2:
+                            x_slots = [340, 740]
                         else:
-                            gx = WIDTH // 2
-                            gy = ground_foot_y - 22
-                            pd.ellipse([gx - 38, gy + 16, gx + 38, gy + 32], fill=(0, 0, 0, 90))
-                            draw_dynamic_prop(pd, prop_spec, gx, gy, scale=1.15, phase=phase)
-                    elif prop_state in ("speaker_hand", "pocket_to_hand"):
-                        draw_dynamic_prop(pd, prop_spec, spk_hand[0], spk_hand[1], scale=1.2, phase=phase)
-                    elif prop_state == "center_table":
-                        draw_dynamic_prop(pd, prop_spec, WIDTH // 2, ground_foot_y - 340, scale=1.35, phase=phase)
-                    elif prop_state == "transfer":
-                        t_x = int(spk_hand[0] * (1 - ease) + lst_hand[0] * ease)
-                        t_y = int(spk_hand[1] * (1 - ease) + lst_hand[1] * ease) - int(math.sin(ease * math.pi) * 45)
-                        draw_dynamic_prop(pd, prop_spec, t_x, t_y, scale=1.2, phase=phase)
+                            x_slots = [230, 540, 850]
 
-                    frame = Image.alpha_composite(frame.convert("RGBA"), prop_layer).convert("RGB")
+                        for bi, (cid, sx_center) in enumerate(zip(bench_ids[:3], x_slots)):
+                            cspec = character_cast.get(cid, left_spec)
+                            is_spk = cid == speaker_id
+                            b_act = action if is_spk else "sit_bench"
+                            b_emo = emotion if is_spk else "happy"
+                            b_lip = is_spk and (not is_narration_voice or bool(sc.get("char_speaks_visually", False)))
+                            spr, b_hand, _ = render_full_body_character(
+                                char_spec=cspec,
+                                emotion=b_emo,
+                                mouth_open=mouth_val if b_lip else 0.0,
+                                blink=((global_frame + bi * 28) % 95) in (0, 1, 2),
+                                is_speaking=b_lip,
+                                action=b_act,
+                                action_progress=progress,
+                                global_frame=global_frame + bi * 5,
+                                flip_x=(bi == len(bench_ids) - 1 and len(bench_ids) > 1),
+                            )
+                            sc_b = float(cspec.get("scale", 0.96)) * 1.04
+                            sw, sh = int(spr.width * sc_b), int(spr.height * sc_b)
+                            spr_r = spr.resize((sw, sh), Image.Resampling.LANCZOS)
+                            px = sx_center - sw // 2
+                            py = 1760 - int(1210 * sc_b)
+                            frame.paste(spr_r, (px, py), spr_r)
+                            if is_spk:
+                                left_hand_screen = (px + int(b_hand[0] * sc_b), py + int(b_hand[1] * sc_b))
 
-                # ആദ്യ സീനിൽ (3-5 സെക്കൻഡ്) മുകളിൽ Text Hook കാണിക്കുന്നു
+                        # Foreground wooden school bench / desk top!
+                        d_desk = ImageDraw.Draw(frame)
+                        desk_y = 1265
+                        d_desk.rectangle([40, desk_y, WIDTH - 40, desk_y + 38], fill=(196, 146, 92), outline=(72, 44, 22), width=6)
+                        d_desk.rectangle([60, desk_y + 38, WIDTH - 60, desk_y + 240], fill=(156, 108, 62), outline=(72, 44, 22), width=6)
+
+                    else:
+                        # Standard solo_center or two_shot
+                        if left_id and left_id != "none":
+                            l_active = (speaker_id == left_id) or (framing == "solo_center")
+                            l_lip_speaking = l_active and (not is_narration_voice or bool(sc.get("char_speaks_visually", False)))
+                            l_emo = emotion if l_active else "neutral"
+                            l_kind = str(left_spec.get("entity_kind", "human")).lower()
+                            l_act = action if l_active else "idle"
+
+                            l_sprite, l_hand, l_head_top = render_full_body_character(
+                                char_spec=left_spec,
+                                emotion=l_emo,
+                                mouth_open=mouth_val if l_lip_speaking else 0.0,
+                                blink=blink,
+                                is_speaking=l_lip_speaking,
+                                action=l_act,
+                                action_progress=progress,
+                                global_frame=global_frame,
+                                flip_x=False,
+                            )
+                            base_scale = float(left_spec.get("scale", 1.0))
+                            scale = max(0.65, min(1.25, base_scale)) * char_mult
+                            sw, sh = int(l_sprite.width * scale), int(l_sprite.height * scale)
+                            l_resized = l_sprite.resize((sw, sh), resample=Image.Resampling.LANCZOS)
+
+                            if framing == "solo_center":
+                                walk_offset = int((ease - 0.5) * (240 if l_act == "run" else 180)) if l_act in ("walk", "run") else 0
+                                paste_x = (WIDTH - sw) // 2 + walk_offset
+                            else:
+                                walk_offset = int(ease * 70) if l_act in ("walk", "run") else 0
+                                paste_x = (-20 if shot == "medium" else 10) + walk_offset
+
+                            paste_y = ground_foot_y - int(1210 * scale)
+                            frame.paste(l_resized, (paste_x, paste_y), l_resized)
+                            left_hand_screen = (paste_x + int(l_hand[0] * scale), paste_y + int(l_hand[1] * scale))
+
+                            if left_name and framing != "solo_center" and right_id != "none":
+                                draw_character_name_tag(
+                                    td,
+                                    center_x=paste_x + sw // 2,
+                                    top_y=paste_y + int(l_head_top * scale),
+                                    name_text=left_name,
+                                    is_speaking=l_active,
+                                    is_ai=l_kind in ("robot", "ai"),
+                                    font_tag=font_tag,
+                                )
+
+                        if framing != "solo_center" and right_id and right_id != "none" and right_id != left_id:
+                            r_active = speaker_id == right_id
+                            r_lip_speaking = r_active and (not is_narration_voice or bool(sc.get("char_speaks_visually", False)))
+                            r_emo = emotion if r_active else "neutral"
+                            r_kind = str(right_spec.get("entity_kind", "human")).lower()
+                            r_act = action if r_active else "idle"
+
+                            r_sprite, r_hand, r_head_top = render_full_body_character(
+                                char_spec=right_spec,
+                                emotion=r_emo,
+                                mouth_open=mouth_val if r_lip_speaking else 0.0,
+                                blink=((global_frame + 32) % 95) in (0, 1, 2),
+                                is_speaking=r_lip_speaking,
+                                action=r_act,
+                                action_progress=progress,
+                                global_frame=global_frame,
+                                flip_x=True,
+                            )
+                            base_scale = float(right_spec.get("scale", 1.0))
+                            scale = max(0.65, min(1.25, base_scale)) * char_mult
+                            sw, sh = int(r_sprite.width * scale), int(r_sprite.height * scale)
+                            r_resized = r_sprite.resize((sw, sh), resample=Image.Resampling.LANCZOS)
+                            paste_x = WIDTH - sw + (20 if shot == "medium" else -10)
+                            paste_y = ground_foot_y - int(1210 * scale)
+                            frame.paste(r_resized, (paste_x, paste_y), r_resized)
+                            right_hand_screen = (paste_x + int(r_hand[0] * scale), paste_y + int(r_hand[1] * scale))
+
+                            if right_name:
+                                draw_character_name_tag(
+                                    td,
+                                    center_x=paste_x + sw // 2,
+                                    top_y=paste_y + int(r_head_top * scale),
+                                    name_text=right_name,
+                                    is_speaking=r_active,
+                                    is_ai=r_kind in ("robot", "ai"),
+                                    font_tag=font_tag,
+                                )
+
+                    frame = Image.alpha_composite(frame.convert("RGBA"), tag_layer).convert("RGB")
+
+                    # Story Props
+                    prop_name = str(prop_spec.get("name", "none")).lower().strip()
+                    if prop_name and prop_name != "none" and prop_state != "none":
+                        prop_layer = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+                        pd = ImageDraw.Draw(prop_layer)
+                        spk_hand = left_hand_screen if (speaker_id == left_id or framing in ("solo_center", "bench_group")) else right_hand_screen
+                        lst_hand = right_hand_screen if speaker_id == left_id else left_hand_screen
+                        phase = global_frame / float(FPS)
+
+                        if prop_state == "ground":
+                            if action == "bend_pickup" and progress > 0.52:
+                                draw_dynamic_prop(pd, prop_spec, spk_hand[0], spk_hand[1], scale=1.15, phase=phase)
+                            else:
+                                draw_dynamic_prop(pd, prop_spec, WIDTH // 2, ground_foot_y - 22, scale=1.15, phase=phase)
+                        elif prop_state in ("speaker_hand", "pocket_to_hand"):
+                            draw_dynamic_prop(pd, prop_spec, spk_hand[0], spk_hand[1], scale=1.2, phase=phase)
+                        elif prop_state == "center_table":
+                            ty = 1235 if framing == "bench_group" else (ground_foot_y - 340)
+                            draw_dynamic_prop(pd, prop_spec, WIDTH // 2, ty, scale=1.35, phase=phase)
+                        elif prop_state == "transfer":
+                            t_x = int(spk_hand[0] * (1 - ease) + lst_hand[0] * ease)
+                            t_y = int(spk_hand[1] * (1 - ease) + lst_hand[1] * ease) - int(math.sin(ease * math.pi) * 45)
+                            draw_dynamic_prop(pd, prop_spec, t_x, t_y, scale=1.2, phase=phase)
+
+                        frame = Image.alpha_composite(frame.convert("RGBA"), prop_layer).convert("RGB")
+
+                # Ambient lighting, rain, sparkles, or nostalgia tint
+                frame = apply_ambient_effects(
+                    frame,
+                    global_frame=global_frame,
+                    nostalgia=nostalgia,
+                    rain=rain,
+                    sparkles=sparkles,
+                )
+
+                # Opening Text Hook on Scene 0
                 if sc_idx == 0 and text_hook:
                     frame = draw_opening_text_hook(frame, text_hook, font_hook)
 
-                # അവസാന സീനിൽ Subscribe & Twist End Screen Card
+                # Closing End Screen Card on final scene
                 if sc_idx == total_scenes - 1 and end_screen_text and progress > 0.45:
                     frame = draw_end_screen_overlay(frame, end_screen_text, font_end_title, font_end_sub)
 
