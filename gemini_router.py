@@ -9,7 +9,6 @@ import numpy as np
 from google import genai
 from google.genai import types
 
-# ഒരേ API കീയിൽ പരീക്ഷിക്കേണ്ട TTS മോഡലുകളുടെ ക്രമം
 TTS_MODELS = [
     "gemini-3.8-flash-tts",
     "gemini-3.8-flash-lite-tts",
@@ -18,7 +17,6 @@ TTS_MODELS = [
     "gemini-2.5-pro-preview-tts",
 ]
 
-# സ്ക്രിപ്റ്റും YouTube SEO-യും തയ്യാറാക്കാനുള്ള ടെക്സ്റ്റ് മോഡലുകളുടെ ക്രമം
 TEXT_MODELS = [
     "gemini-3.8-flash",
     "gemini-3.6-flash",
@@ -27,7 +25,6 @@ TEXT_MODELS = [
     "gemini-2.5-flash-lite",
 ]
 
-# വ്യത്യസ്ത കഥാപാത്രങ്ങൾക്കുള്ള സ്വാഭാവിക Gemini ശബ്ദങ്ങൾ
 VOICE_CAST = {
     "narrator": "Zubenelgenubi",
     "boy": "Puck",
@@ -37,6 +34,7 @@ VOICE_CAST = {
     "father": "Charon",
     "grandpa": "Orus",
     "friend": "Fenrir",
+    "man": "Charon",
 }
 
 
@@ -69,23 +67,13 @@ class GeminiMultiRouter:
     def _is_quota_or_unavailable(self, err_msg: str) -> bool:
         low = err_msg.lower()
         markers = [
-            "429",
-            "quota",
-            "resource_exhausted",
-            "rate limit",
-            "404",
-            "not found",
-            "not supported",
-            "permission",
-            "403",
-            "503",
-            "overloaded",
-            "unavailable",
+            "429", "quota", "resource_exhausted", "rate limit",
+            "404", "not found", "not supported", "permission",
+            "403", "503", "overloaded", "unavailable",
         ]
         return any(m in low for m in markers)
 
     def generate_json(self, prompt: str, system_instruction: str = "") -> dict:
-        """Outer loop: API Keys | Inner loop: Text Models"""
         last_error = None
         for key_idx, api_key in enumerate(self.api_keys, start=1):
             client = self._make_client(api_key)
@@ -96,7 +84,7 @@ class GeminiMultiRouter:
                     print(f"[Text Router] Trying Key #{key_idx} -> {model_name}")
                     cfg = types.GenerateContentConfig(
                         system_instruction=system_instruction or None,
-                        temperature=0.7,
+                        temperature=0.65,
                         response_mime_type="application/json",
                     )
                     resp = client.models.generate_content(
@@ -120,7 +108,6 @@ class GeminiMultiRouter:
         raise RuntimeError(f"All Gemini API keys and text models exhausted. Last error: {last_error}")
 
     def _decode_audio_to_wav(self, raw_bytes: bytes, output_wav_path: str):
-        """WAV ഹെഡറുള്ളതോ Headerless PCM ആയോ വരുന്ന ഓഡിയോ ശബ്ദതടസ്സമില്ലാതെ WAV ആക്കുന്നു"""
         if raw_bytes[:4] == b"RIFF":
             with wave.open(io.BytesIO(raw_bytes), "rb") as w_in:
                 channels = w_in.getnchannels()
@@ -138,15 +125,21 @@ class GeminiMultiRouter:
         if len(pcm) == 0:
             raise ValueError("Empty PCM audio received from TTS.")
 
-        # DC offset നീക്കം ചെയ്ത് വോളിയം ക്രമീകരിക്കുന്നു
+        abs_p = np.abs(pcm)
+        thresh = max(120.0, float(np.max(abs_p)) * 0.025)
+        non_silent = np.where(abs_p > thresh)[0]
+        if len(non_silent) > 0:
+            pad = int(framerate * 0.05)
+            s_idx = max(0, int(non_silent[0]) - pad)
+            e_idx = min(len(pcm), int(non_silent[-1]) + pad)
+            pcm = pcm[s_idx:e_idx]
+
         pcm = pcm - np.mean(pcm)
         peak = np.max(np.abs(pcm))
         if peak > 0:
-            target_peak = 32767.0 * 0.88
-            pcm = pcm * (target_peak / peak)
+            pcm = pcm * ((32767.0 * 0.90) / peak)
 
-        # തുടക്കത്തിലും അവസാനത്തിലും 15ms സ്മൂത്ത് ഫേഡ് (ക്ലിക്ക് ശബ്ദം ഒഴിവാക്കാൻ)
-        fade_len = min(int(framerate * 0.015), len(pcm) // 4)
+        fade_len = min(int(framerate * 0.012), len(pcm) // 4)
         if fade_len > 1:
             pcm[:fade_len] *= np.linspace(0.0, 1.0, fade_len)
             pcm[-fade_len:] *= np.linspace(1.0, 0.0, fade_len)
@@ -165,15 +158,10 @@ class GeminiMultiRouter:
         emotion: str,
         output_wav_path: str,
     ) -> float:
-        """
-        Outer loop: API Keys (Key 1 -> Key 2 -> Key 3...)
-        Inner loop: Every TTS model inside that key before switching key.
-        Returns exact duration in seconds.
-        """
         voice_name = VOICE_CAST.get(role.lower(), "Puck")
         style_desc = (
-            f"Speak naturally in expressive Malayalam with a {emotion} tone, "
-            f"clear pronunciation, and lively storytelling pacing."
+            f"Speak in a natural, conversational Malayalam tone at normal everyday speed "
+            f"with {emotion} emotion and clear pronunciation."
         )
         last_error = None
 
