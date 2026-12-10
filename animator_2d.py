@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter, features
 WIDTH = 1080
 HEIGHT = 1920
 FPS = 30
-SUPERSAMPLE = 2  # 2x റെസല്യൂഷനിൽ വരച്ച് സ്മൂത്ത് ആക്കുന്നു (Anti-Aliasing)
+SUPERSAMPLE = 2
 
 FONT_PATHS = [
     "/usr/share/fonts/truetype/noto/NotoSansMalayalam-Bold.ttf",
@@ -17,83 +17,95 @@ FONT_PATHS = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
 ]
 
-ROLE_LABELS_ML = {
-    "narrator": "കഥാകാരൻ",
-    "boy": "അപ്പു",
-    "girl": "അമ്മു",
-    "teacher": "ടീച്ചർ",
-    "mother": "അമ്മ",
-    "father": "അച്ഛൻ",
-    "grandpa": "മുത്തച്ഛൻ",
-    "friend": "ചങ്ങാതി",
-}
-
 ROLE_THEMES = {
     "boy": {
-        "skin": (245, 198, 165),
-        "hair": (28, 26, 33),
-        "shirt": (52, 132, 240),
+        "skin": (244, 194, 160),
+        "hair": (26, 24, 32),
+        "shirt": (46, 125, 238),
+        "pants": (36, 52, 84),
+        "shoes": (32, 34, 42),
         "collar": (255, 255, 255),
-        "badge": (37, 99, 235),
         "scale": 0.94,
+        "garment": "pants",
     },
     "girl": {
-        "skin": (248, 205, 174),
-        "hair": (25, 22, 30),
-        "shirt": (236, 72, 153),
+        "skin": (247, 202, 170),
+        "hair": (24, 22, 30),
+        "shirt": (232, 68, 148),
+        "pants": (91, 33, 182),
+        "shoes": (190, 24, 93),
         "collar": (255, 241, 242),
-        "badge": (219, 39, 119),
         "scale": 0.92,
+        "garment": "skirt",
     },
     "teacher": {
-        "skin": (236, 185, 150),
-        "hair": (35, 30, 38),
-        "shirt": (16, 145, 115),
+        "skin": (235, 183, 148),
+        "hair": (32, 28, 36),
+        "shirt": (15, 138, 110),
+        "pants": (13, 110, 88),
+        "shoes": (55, 48, 46),
         "collar": (251, 191, 36),
-        "badge": (5, 150, 105),
-        "scale": 1.06,
+        "scale": 1.05,
+        "garment": "saree",
     },
     "mother": {
-        "skin": (240, 190, 156),
-        "hair": (30, 26, 34),
-        "shirt": (168, 85, 247),
+        "skin": (239, 188, 154),
+        "hair": (28, 24, 32),
+        "shirt": (147, 51, 234),
+        "pants": (126, 34, 206),
+        "shoes": (76, 29, 149),
         "collar": (250, 204, 21),
-        "badge": (147, 51, 234),
-        "scale": 1.04,
+        "scale": 1.03,
+        "garment": "saree",
     },
     "father": {
-        "skin": (225, 172, 138),
+        "skin": (224, 170, 136),
         "hair": (34, 34, 42),
         "shirt": (234, 88, 12),
+        "pants": (41, 48, 64),
+        "shoes": (48, 36, 28),
         "collar": (255, 237, 213),
-        "badge": (194, 65, 12),
-        "scale": 1.08,
+        "scale": 1.07,
+        "garment": "pants",
     },
     "grandpa": {
-        "skin": (222, 174, 142),
-        "hair": (225, 228, 235),
-        "shirt": (245, 245, 240),
+        "skin": (220, 172, 140),
+        "hair": (226, 230, 238),
+        "shirt": (246, 244, 236),
+        "pants": (252, 250, 242),
+        "shoes": (92, 64, 44),
         "collar": (217, 119, 6),
-        "badge": (180, 83, 9),
-        "scale": 1.03,
+        "scale": 1.02,
+        "garment": "mundu",
     },
     "friend": {
-        "skin": (232, 182, 148),
-        "hair": (32, 28, 36),
-        "shirt": (234, 179, 8),
+        "skin": (232, 180, 146),
+        "hair": (30, 26, 34),
+        "shirt": (234, 174, 12),
+        "pants": (48, 62, 78),
+        "shoes": (35, 38, 46),
         "collar": (255, 255, 255),
-        "badge": (202, 138, 4),
         "scale": 0.95,
+        "garment": "pants",
     },
     "narrator": {
         "skin": (235, 188, 154),
         "hair": (30, 30, 38),
         "shirt": (79, 70, 229),
+        "pants": (49, 46, 129),
+        "shoes": (30, 27, 75),
         "collar": (224, 231, 255),
-        "badge": (67, 56, 202),
         "scale": 1.0,
+        "garment": "pants",
     },
 }
+
+
+def blend_rgb(base_rgb: tuple, overlay_rgb: tuple, alpha: float) -> tuple:
+    return tuple(
+        int(round(base_rgb[i] * (1.0 - alpha) + overlay_rgb[i] * alpha))
+        for i in range(3)
+    ) + (255,)
 
 
 def load_malayalam_font(size: int) -> ImageFont.FreeTypeFont:
@@ -109,7 +121,6 @@ def load_malayalam_font(size: int) -> ImageFont.FreeTypeFont:
 
 
 def extract_lip_sync_envelope(wav_path: str, fps: int = FPS) -> list:
-    """ഓരോ വീഡിയോ ഫ്രെയിമിനും അനുസരിച്ചുള്ള വായയുടെ ചലന അളവ് (0.0 - 1.0) കണ്ടെത്തുന്നു"""
     with wave.open(wav_path, "rb") as w:
         sr = w.getframerate()
         frames = w.readframes(w.getnframes())
@@ -142,22 +153,21 @@ def extract_lip_sync_envelope(wav_path: str, fps: int = FPS) -> list:
 
 
 def create_scene_background(setting: str) -> Image.Image:
-    """മനോഹരമായ 2D കാർട്ടൂൺ പശ്ചാത്തലം നിർമ്മിക്കുന്നു (വലുപ്പം 1240x2160 ക്യാമറ പാനിങ്ങിനായി)"""
-    bw, bh = 1240, 2160
+    bw, bh = 1280, 2240
     img = Image.new("RGB", (bw, bh), (135, 206, 235))
     draw = ImageDraw.Draw(img)
 
     palettes = {
-        "classroom": ((248, 244, 228), (226, 216, 190), (168, 124, 82)),
-        "home_living": ((254, 243, 226), (238, 214, 184), (156, 102, 68)),
-        "village_road": ((110, 196, 248), (218, 242, 255), (96, 165, 82)),
+        "classroom": ((248, 244, 228), (226, 216, 190), (176, 132, 88)),
+        "home_living": ((254, 243, 226), (238, 214, 184), (164, 110, 74)),
+        "village_road": ((108, 194, 248), (218, 242, 255), (92, 162, 78)),
         "bus_rain": ((82, 108, 138), (148, 172, 196), (62, 78, 98)),
         "night_sky": ((18, 24, 58), (48, 62, 118), (24, 44, 38)),
-        "tea_shop": ((253, 230, 195), (235, 198, 152), (138, 90, 54)),
+        "tea_shop": ((253, 230, 195), (235, 198, 152), (144, 96, 58)),
     }
     top_c, mid_c, ground_c = palettes.get(setting, palettes["village_road"])
 
-    horizon_y = int(bh * 0.68)
+    horizon_y = int(bh * 0.62)
     for y in range(horizon_y):
         t = y / float(horizon_y)
         r = int(top_c[0] * (1 - t) + mid_c[0] * t)
@@ -166,18 +176,18 @@ def create_scene_background(setting: str) -> Image.Image:
         draw.line([(0, y), (bw, y)], fill=(r, g, b))
 
     if setting == "classroom":
-        draw.rounded_rectangle([140, 320, 1100, 920], radius=28, fill=(34, 76, 58), outline=(120, 74, 42), width=22)
-        draw.line([220, 440, 680, 440], fill=(235, 245, 240, 180), width=6)
-        draw.line([220, 520, 880, 520], fill=(235, 245, 240, 150), width=6)
-        draw.line([220, 600, 540, 600], fill=(253, 224, 71), width=6)
+        draw.rounded_rectangle([150, 280, 1130, 860], radius=28, fill=(34, 76, 58), outline=(120, 74, 42), width=22)
+        draw.line([230, 400, 690, 400], fill=(235, 245, 240), width=6)
+        draw.line([230, 480, 900, 480], fill=(235, 245, 240), width=6)
+        draw.line([230, 560, 560, 560], fill=(253, 224, 71), width=6)
     elif setting in ("home_living", "tea_shop"):
-        draw.rounded_rectangle([160, 310, 560, 780], radius=20, fill=(186, 230, 253), outline=(120, 72, 40), width=18)
-        draw.line([360, 310, 360, 780], fill=(120, 72, 40), width=14)
-        draw.line([160, 545, 560, 545], fill=(120, 72, 40), width=14)
-        draw.rounded_rectangle([720, 360, 1060, 660], radius=16, fill=(254, 249, 195), outline=(146, 64, 14), width=14)
+        draw.rounded_rectangle([170, 270, 570, 740], radius=20, fill=(186, 230, 253), outline=(120, 72, 40), width=18)
+        draw.line([370, 270, 370, 740], fill=(120, 72, 40), width=14)
+        draw.line([170, 505, 570, 505], fill=(120, 72, 40), width=14)
+        draw.rounded_rectangle([740, 320, 1080, 620], radius=16, fill=(254, 249, 195), outline=(146, 64, 14), width=14)
     elif setting == "night_sky":
-        draw.ellipse([820, 220, 1000, 400], fill=(254, 249, 195))
-        draw.ellipse([785, 200, 955, 370], fill=top_c)
+        draw.ellipse([840, 200, 1020, 380], fill=(254, 249, 195))
+        draw.ellipse([805, 180, 975, 350], fill=top_c)
         rng = np.random.default_rng(42)
         for _ in range(45):
             sx = int(rng.integers(60, bw - 60))
@@ -187,181 +197,418 @@ def create_scene_background(setting: str) -> Image.Image:
         draw.ellipse([-120, horizon_y - 260, 540, horizon_y + 120], fill=(18, 36, 32))
         draw.ellipse([700, horizon_y - 220, 1340, horizon_y + 120], fill=(15, 30, 28))
     else:
-        for cx, cy, cw in [(220, 260, 240), (760, 340, 290), (500, 190, 200)]:
+        for cx, cy, cw in [(220, 240, 240), (780, 310, 290), (500, 170, 200)]:
             draw.ellipse([cx, cy, cx + cw, cy + 95], fill=(255, 255, 255))
             draw.ellipse([cx + 40, cy - 35, cx + cw - 30, cy + 75], fill=(255, 255, 255))
-        draw.ellipse([-180, horizon_y - 280, 680, horizon_y + 180], fill=(74, 148, 86))
-        draw.ellipse([480, horizon_y - 320, 1420, horizon_y + 180], fill=(60, 132, 74))
+        draw.ellipse([-180, horizon_y - 270, 680, horizon_y + 170], fill=(74, 148, 86))
+        draw.ellipse([480, horizon_y - 310, 1420, horizon_y + 170], fill=(60, 132, 74))
 
     draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
     draw.line([(0, horizon_y), (bw, horizon_y)], fill=(45, 55, 48), width=6)
 
     if setting == "village_road":
-        draw.polygon([(380, horizon_y), (860, horizon_y), (1160, bh), (80, bh)], fill=(95, 102, 112))
-        for ry in range(horizon_y + 60, bh, 170):
-            draw.rectangle([bw // 2 - 12, ry, bw // 2 + 12, ry + 80], fill=(250, 204, 21))
+        draw.polygon([(410, horizon_y), (870, horizon_y), (1220, bh), (60, bh)], fill=(92, 98, 108))
+        for ry in range(horizon_y + 70, bh, 190):
+            draw.rectangle([bw // 2 - 12, ry, bw // 2 + 12, ry + 85], fill=(250, 204, 21))
 
-    img = img.filter(ImageFilter.GaussianBlur(radius=2.2))
+    img = img.filter(ImageFilter.GaussianBlur(radius=1.8))
     return img
 
 
-def render_character_sprite(
+def draw_prop(
+    draw: ImageDraw.ImageDraw,
+    prop_type: str,
+    cx: int,
+    cy: int,
+    scale: float = 1.0,
+    phase: float = 0.0,
+):
+    """കഥയിലെ വസ്തുക്കൾ (നാണയം, പുസ്തകം, പലഹാരം, സമ്മാനം) വരയ്ക്കുന്നു"""
+    if not prop_type or prop_type == "none":
+        return
+
+    outline = (30, 26, 36, 255)
+    ow = max(2, int(4 * scale))
+
+    if prop_type == "coin":
+        r = int(28 * scale)
+        # തിളക്കം (Sparkle rays)
+        pulse = 0.75 + 0.25 * math.sin(phase * 8.0)
+        ray_len = int(r * 1.65 * pulse)
+        for ang_deg in range(0, 360, 45):
+            rad = math.radians(ang_deg + phase * 35)
+            x2 = cx + int(math.cos(rad) * ray_len)
+            y2 = cy + int(math.sin(rad) * ray_len)
+            draw.line([(cx, cy), (x2, y2)], fill=(254, 240, 138, 230), width=max(2, int(3 * scale)))
+
+        # സ്വർണ്ണ/വെള്ളി നാണയം (₹1 Coin)
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(250, 204, 21, 255), outline=outline, width=ow)
+        inner_r = int(r * 0.74)
+        draw.ellipse([cx - inner_r, cy - inner_r, cx + inner_r, cy + inner_r], fill=(253, 224, 71, 255), outline=(180, 120, 10, 255), width=max(1, int(2 * scale)))
+        # '1' ചിഹ്നം
+        bw = max(2, int(4 * scale))
+        draw.line([(cx, cy - int(r * 0.42)), (cx, cy + int(r * 0.42))], fill=(146, 64, 14, 255), width=bw)
+        draw.line([(cx - int(r * 0.2), cy - int(r * 0.25)), (cx, cy - int(r * 0.42))], fill=(146, 64, 14, 255), width=bw)
+
+    elif prop_type == "book":
+        w, h = int(68 * scale), int(52 * scale)
+        draw.rounded_rectangle([cx - w // 2, cy - h // 2, cx + w // 2, cy + h // 2], radius=int(8 * scale), fill=(220, 38, 38, 255), outline=outline, width=ow)
+        draw.rectangle([cx - w // 2 + int(8 * scale), cy - h // 2 + int(6 * scale), cx + w // 2 - int(4 * scale), cy + h // 2 - int(6 * scale)], fill=(255, 255, 255, 255))
+        draw.line([(cx, cy - h // 2), (cx, cy + h // 2)], fill=outline, width=ow)
+
+    elif prop_type == "snack":
+        r = int(30 * scale)
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(245, 158, 11, 255), outline=outline, width=ow)
+        draw.ellipse([cx - r // 2, cy - r // 2, cx + r // 2, cy + r // 2], fill=(251, 191, 36, 255))
+
+    elif prop_type == "gift":
+        w, h = int(62 * scale), int(58 * scale)
+        draw.rounded_rectangle([cx - w // 2, cy - h // 2, cx + w // 2, cy + h // 2], radius=int(8 * scale), fill=(59, 130, 246, 255), outline=outline, width=ow)
+        draw.rectangle([cx - int(6 * scale), cy - h // 2, cx + int(6 * scale), cy + h // 2], fill=(250, 204, 21, 255))
+        draw.rectangle([cx - w // 2, cy - int(6 * scale), cx + w // 2, cy + int(6 * scale)], fill=(250, 204, 21, 255))
+
+    elif prop_type == "flower":
+        r = int(14 * scale)
+        for ang in range(0, 360, 72):
+            px = cx + int(math.cos(math.radians(ang)) * r * 1.2)
+            py = cy + int(math.sin(math.radians(ang)) * r * 1.2)
+            draw.ellipse([px - r, py - r, px + r, py + r], fill=(244, 63, 94, 255), outline=outline, width=max(1, int(2 * scale)))
+        draw.ellipse([cx - r // 2, cy - r // 2, cx + r // 2, cy + r // 2], fill=(250, 204, 21, 255))
+
+
+def draw_arm(
+    draw: ImageDraw.ImageDraw,
+    shoulder: tuple,
+    elbow: tuple,
+    hand: tuple,
+    sleeve_color: tuple,
+    skin_color: tuple,
+    outline: tuple,
+    s: int,
+):
+    """കൈമുട്ടും വിരലുകളും ഉള്ള പൂർണ്ണമായ കൈ വരയ്ക്കുന്നു"""
+    # ഷർട്ട് സ്ലീവ് (Shoulder -> Elbow)
+    draw.line([shoulder, elbow], fill=outline, width=38 * s)
+    draw.line([shoulder, elbow], fill=sleeve_color, width=28 * s)
+    draw.ellipse([shoulder[0] - 16 * s, shoulder[1] - 16 * s, shoulder[0] + 16 * s, shoulder[1] + 16 * s], fill=sleeve_color)
+
+    # കൈത്തണ്ട (Elbow -> Hand)
+    draw.line([elbow, hand], fill=outline, width=30 * s)
+    draw.line([elbow, hand], fill=skin_color, width=20 * s)
+    draw.ellipse([elbow[0] - 12 * s, elbow[1] - 12 * s, elbow[0] + 12 * s, elbow[1] + 12 * s], fill=skin_color)
+
+    # കൈപ്പത്തി (Hand)
+    hr = 18 * s
+    draw.ellipse([hand[0] - hr, hand[1] - hr, hand[0] + hr, hand[1] + hr], fill=skin_color, outline=outline, width=4 * s)
+
+
+def render_full_body_character(
     role: str,
     emotion: str,
     mouth_open: float,
     blink: bool,
     is_speaking: bool,
+    action: str = "idle",
+    action_progress: float = 0.0,
+    global_frame: int = 0,
     flip_x: bool = False,
-) -> Image.Image:
-    """2x സൂപ്പർസാംപ്ലിംഗ് ഉപയോഗിച്ച് വൃത്തിയുള്ള 2D കാർട്ടൂൺ കഥാപാത്രത്തെ വരയ്ക്കുന്നു"""
+) -> tuple:
+    """
+    തല മുതൽ കാൽപ്പാദം വരെയുള്ള (Full-Body) 2D കാർട്ടൂൺ കഥാപാത്രത്തെ വരയ്ക്കുന്നു.
+    Returns: (PIL.Image sprite, (hand_x, hand_y) in sprite 1x coordinates, (pocket_x, pocket_y))
+    """
     theme = ROLE_THEMES.get(role, ROLE_THEMES["boy"])
-    w, h = 520 * SUPERSAMPLE, 780 * SUPERSAMPLE
+    w, h = 640 * SUPERSAMPLE, 1280 * SUPERSAMPLE
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(canvas)
 
     s = SUPERSAMPLE
-    outline = (28, 25, 34, 255)
-    ow = 6 * s
+    outline = (26, 24, 34, 255)
+    ow = 5 * s
 
-    skin = theme["skin"] + (255,)
-    skin_shadow = tuple(max(0, c - 26) for c in theme["skin"]) + (255,)
+    skin_rgb = theme["skin"]
+    skin = skin_rgb + (255,)
+    skin_shadow = blend_rgb(skin_rgb, (90, 50, 35), 0.16)
     hair = theme["hair"] + (255,)
-    shirt = theme["shirt"] + (255,)
-    shirt_shadow = tuple(max(0, c - 32) for c in theme["shirt"]) + (255,)
+    shirt_rgb = theme["shirt"]
+    shirt = shirt_rgb + (255,)
+    shirt_shadow = blend_rgb(shirt_rgb, (0, 0, 0), 0.16)
+    pants = theme["pants"] + (255,)
+    pants_shadow = blend_rgb(theme["pants"], (0, 0, 0), 0.18)
+    shoes = theme["shoes"] + (255,)
     collar = theme["collar"] + (255,)
+    garment = theme.get("garment", "pants")
 
     cx = w // 2
+    foot_y = 1210 * s
 
-    # 1. നിലത്തുള്ള നിഴൽ
-    d.ellipse([cx - 150 * s, 705 * s, cx + 150 * s, 755 * s], fill=(0, 0, 0, 55))
+    # കുനിഞ്ഞ് എടുക്കുന്ന ആക്ഷൻ (bend_pickup) കണക്കാക്കുന്നു
+    bend_factor = 0.0
+    if action == "bend_pickup":
+        bend_factor = math.sin(min(1.0, action_progress) * math.pi)
 
-    # 2. മുടിയുടെ പിൻഭാഗം
+    hip_y = int((765 + bend_factor * 95) * s)
+    shoulder_y = int((475 + bend_factor * 215) * s)
+    torso_shift_x = int(bend_factor * 95 * s)
+    head_cx = cx + int(bend_factor * 145 * s)
+    head_cy = int((295 + bend_factor * 290) * s)
+
+    # 1. നിലത്തുള്ള നിഴൽ (Ground Shadow)
+    d.ellipse([cx - 145 * s, foot_y - 18 * s, cx + 145 * s, foot_y + 28 * s], fill=(0, 0, 0, 62))
+
+    # 2. കാലുകളും വസ്ത്രവും (Legs, Pants / Mundu / Saree / Skirt + Shoes)
+    knee_bend_x = int(bend_factor * 28 * s)
+    left_hip = (cx - 46 * s, hip_y)
+    right_hip = (cx + 46 * s, hip_y)
+    left_ankle = (cx - 54 * s, foot_y - 26 * s)
+    right_ankle = (cx + 54 * s, foot_y - 26 * s)
+
+    if garment in ("mundu", "saree"):
+        # മുണ്ട് / സാരി
+        d.polygon(
+            [
+                (cx - 86 * s, hip_y - 10 * s),
+                (cx + 86 * s, hip_y - 10 * s),
+                (cx + 96 * s, foot_y - 24 * s),
+                (cx - 96 * s, foot_y - 24 * s),
+            ],
+            fill=pants,
+            outline=outline,
+        )
+        # ബോർഡർ വര
+        d.line([(cx - 92 * s, foot_y - 46 * s), (cx + 92 * s, foot_y - 46 * s)], fill=collar, width=10 * s)
+    elif garment == "skirt":
+        # കാലുകൾ + സ്കർട്ട്
+        for hx, ax in [(left_hip[0], left_ankle[0]), (right_hip[0], right_ankle[0])]:
+            d.line([(hx, hip_y + 80 * s), (ax, foot_y - 20 * s)], fill=outline, width=34 * s)
+            d.line([(hx, hip_y + 80 * s), (ax, foot_y - 20 * s)], fill=skin, width=24 * s)
+        d.polygon(
+            [
+                (cx - 78 * s, hip_y - 10 * s),
+                (cx + 78 * s, hip_y - 10 * s),
+                (cx + 115 * s, hip_y + 185 * s),
+                (cx - 115 * s, hip_y + 185 * s),
+            ],
+            fill=pants,
+            outline=outline,
+        )
+    else:
+        # പാന്റ്സ് (Left & Right Legs)
+        l_knee = (left_hip[0] - knee_bend_x, (hip_y + foot_y) // 2)
+        r_knee = (right_hip[0] - knee_bend_x, (hip_y + foot_y) // 2)
+        d.line([left_hip, l_knee, left_ankle], fill=outline, width=54 * s)
+        d.line([left_hip, l_knee, left_ankle], fill=pants_shadow, width=42 * s)
+        d.line([right_hip, r_knee, right_ankle], fill=outline, width=54 * s)
+        d.line([right_hip, r_knee, right_ankle], fill=pants, width=42 * s)
+        # ഇടുപ്പ് ഭാഗം (Pelvis join)
+        d.rounded_rectangle([cx - 84 * s, hip_y - 22 * s, cx + 84 * s, hip_y + 42 * s], radius=24 * s, fill=pants, outline=outline, width=ow)
+        # പോക്കറ്റ് (Pocket) - പോക്കറ്റിൽ നിന്ന് എടുക്കുന്ന സീനിൽ വ്യക്തമായി കാണാൻ
+        d.arc([cx + 22 * s, hip_y + 6 * s, cx + 76 * s, hip_y + 58 * s], start=10, end=140, fill=outline, width=5 * s)
+
+    # ഷൂസ് / ചെരിപ്പ് (Shoes)
+    for ax in (left_ankle[0], right_ankle[0]):
+        d.rounded_rectangle([ax - 28 * s, foot_y - 34 * s, ax + 46 * s, foot_y + 6 * s], radius=18 * s, fill=shoes, outline=outline, width=ow)
+        d.line([(ax - 22 * s, foot_y - 2 * s), (ax + 40 * s, foot_y - 2 * s)], fill=(255, 255, 255, 220), width=5 * s)
+
+    # 3. പിൻഭാഗത്തെ കൈ (Back Arm)
+    back_shoulder = (cx - 88 * s + torso_shift_x, shoulder_y + 22 * s)
+    sway = math.sin(global_frame * 0.12) * 8 * s
+    back_elbow = (back_shoulder[0] - 28 * s, back_shoulder[1] + 125 * s)
+    back_hand = (back_shoulder[0] - 18 * s + sway, back_shoulder[1] + 245 * s)
+    if action == "celebrate":
+        back_elbow = (back_shoulder[0] - 65 * s, back_shoulder[1] - 45 * s)
+        back_hand = (back_shoulder[0] - 85 * s, back_shoulder[1] - 145 * s)
+    draw_arm(d, back_shoulder, back_elbow, back_hand, shirt_shadow, skin_shadow, outline, s)
+
+    # 4. ഉടൽ / ഷർട്ട് (Torso)
+    torso_pts = [
+        (cx - 96 * s + torso_shift_x, shoulder_y),
+        (cx + 96 * s + torso_shift_x, shoulder_y),
+        (cx + 84 * s, hip_y + 12 * s),
+        (cx - 84 * s, hip_y + 12 * s),
+    ]
+    d.polygon(torso_pts, fill=shirt, outline=outline)
+    # ഔട്ട്‌ലൈൻ കട്ടിയാക്കുന്നു
+    d.line(torso_pts + [torso_pts[0]], fill=outline, width=ow)
+    # കോളർ
+    tcx = cx + torso_shift_x
+    d.polygon([(tcx - 42 * s, shoulder_y), (tcx, shoulder_y + 56 * s), (tcx + 42 * s, shoulder_y)], fill=collar, outline=outline)
+    # ഷർട്ട് പോക്കറ്റ്
+    d.rounded_rectangle([tcx + 24 * s, shoulder_y + 74 * s, tcx + 66 * s, shoulder_y + 122 * s], radius=8 * s, fill=shirt_shadow, outline=outline, width=3 * s)
+
+    # 5. കഴുത്ത് & തല (Neck & Head)
+    d.rounded_rectangle([head_cx - 26 * s, head_cy + 92 * s, head_cx + 26 * s, shoulder_y + 18 * s], radius=14 * s, fill=skin_shadow, outline=outline, width=ow)
+
     if role in ("girl", "teacher", "mother"):
-        d.rounded_rectangle([cx - 138 * s, 165 * s, cx + 138 * s, 430 * s], radius=95 * s, fill=hair, outline=outline, width=ow)
+        d.rounded_rectangle([head_cx - 116 * s, head_cy - 65 * s, head_cx + 116 * s, head_cy + 165 * s], radius=80 * s, fill=hair, outline=outline, width=ow)
 
-    # 3. ശരീരവും വസ്ത്രവും
-    d.pieslice([cx - 165 * s, 415 * s, cx + 165 * s, 820 * s], start=180, end=360, fill=shirt, outline=outline, width=ow)
-    d.pieslice([cx - 10 * s, 422 * s, cx + 160 * s, 815 * s], start=270, end=360, fill=shirt_shadow)
+    # ചെവികൾ
+    d.ellipse([head_cx - 118 * s, head_cy - 12 * s, head_cx - 82 * s, head_cy + 44 * s], fill=skin_shadow, outline=outline, width=ow)
+    d.ellipse([head_cx + 82 * s, head_cy - 12 * s, head_cx + 118 * s, head_cy + 44 * s], fill=skin_shadow, outline=outline, width=ow)
+
+    # മുഖം (Opaque blended blush - no alpha transparency hole!)
+    d.rounded_rectangle([head_cx - 102 * s, head_cy - 112 * s, head_cx + 102 * s, head_cy + 118 * s], radius=94 * s, fill=skin, outline=outline, width=ow)
+    cheek_rgb = (238, 108, 118) if emotion in ("happy", "laughing", "surprised") else (232, 128, 128)
+    cheek_fill = blend_rgb(skin_rgb, cheek_rgb, 0.28)
+    d.ellipse([head_cx - 78 * s, head_cy + 22 * s, head_cx - 38 * s, head_cy + 48 * s], fill=cheek_fill)
+    d.ellipse([head_cx + 38 * s, head_cy + 22 * s, head_cx + 78 * s, head_cy + 48 * s], fill=cheek_fill)
+
+    # മുൻവശത്തെ മുടി (Front Hair)
+    d.pieslice([head_cx - 108 * s, head_cy - 128 * s, head_cx + 108 * s, head_cy + 12 * s], start=180, end=360, fill=hair, outline=outline, width=ow)
     d.polygon(
-        [(cx - 58 * s, 422 * s), (cx, 505 * s), (cx + 58 * s, 422 * s)],
-        fill=collar,
-        outline=outline,
-    )
-
-    # 4. കഴുത്ത്
-    d.rounded_rectangle([cx - 34 * s, 365 * s, cx + 34 * s, 445 * s], radius=16 * s, fill=skin_shadow, outline=outline, width=ow)
-
-    # 5. ചെവികൾ
-    d.ellipse([cx - 142 * s, 235 * s, cx - 98 * s, 305 * s], fill=skin_shadow, outline=outline, width=ow)
-    d.ellipse([cx + 98 * s, 235 * s, cx + 142 * s, 305 * s], fill=skin_shadow, outline=outline, width=ow)
-
-    # 6. മുഖം
-    d.rounded_rectangle([cx - 122 * s, 115 * s, cx + 122 * s, 392 * s], radius=112 * s, fill=skin, outline=outline, width=ow)
-    cheek_color = (244, 114, 128, 85) if emotion in ("happy", "laughing", "surprised") else (235, 130, 130, 45)
-    d.ellipse([cx - 95 * s, 275 * s, cx - 48 * s, 308 * s], fill=cheek_color)
-    d.ellipse([cx + 48 * s, 275 * s, cx + 95 * s, 308 * s], fill=cheek_color)
-
-    # 7. മുടി (Front Hair)
-    d.pieslice([cx - 128 * s, 96 * s, cx + 128 * s, 265 * s], start=180, end=360, fill=hair, outline=outline, width=ow)
-    d.polygon(
-        [(cx - 115 * s, 180 * s), (cx - 45 * s, 145 * s), (cx + 15 * s, 188 * s), (cx + 75 * s, 142 * s), (cx + 115 * s, 180 * s)],
+        [
+            (head_cx - 95 * s, head_cy - 58 * s),
+            (head_cx - 38 * s, head_cy - 86 * s),
+            (head_cx + 12 * s, head_cy - 52 * s),
+            (head_cx + 62 * s, head_cy - 88 * s),
+            (head_cx + 95 * s, head_cy - 58 * s),
+        ],
         fill=hair,
     )
 
-    # 8. കണ്ണുകൾ
-    eye_y = 236 * s
+    # കണ്ണുകൾ (Eyes)
+    eye_y = head_cy - 10 * s
     for side in (-1, 1):
-        ex = cx + side * 52 * s
+        ex = head_cx + side * 42 * s
         if blink:
-            d.arc([ex - 26 * s, eye_y - 10 * s, ex + 26 * s, eye_y + 14 * s], start=10, end=170, fill=outline, width=6 * s)
+            d.arc([ex - 22 * s, eye_y - 8 * s, ex + 22 * s, eye_y + 12 * s], start=10, end=170, fill=outline, width=5 * s)
         else:
-            d.ellipse([ex - 26 * s, eye_y - 28 * s, ex + 26 * s, eye_y + 28 * s], fill=(255, 255, 255, 255), outline=outline, width=5 * s)
-            px_offset = 5 * s if not flip_x else -5 * s
-            d.ellipse([ex - 13 * s + px_offset, eye_y - 14 * s, ex + 13 * s + px_offset, eye_y + 14 * s], fill=(26, 24, 34, 255))
-            d.ellipse([ex - 6 * s + px_offset, eye_y - 10 * s, ex + 2 * s + px_offset, eye_y - 2 * s], fill=(255, 255, 255, 255))
+            d.ellipse([ex - 22 * s, eye_y - 24 * s, ex + 22 * s, eye_y + 24 * s], fill=(255, 255, 255, 255), outline=outline, width=4 * s)
+            look_x = 5 * s
+            look_y = 6 * s if action in ("point_ground", "bend_pickup") else 0
+            d.ellipse([ex - 11 * s + look_x, eye_y - 12 * s + look_y, ex + 11 * s + look_x, eye_y + 12 * s + look_y], fill=(24, 22, 32, 255))
+            d.ellipse([ex - 5 * s + look_x, eye_y - 8 * s + look_y, ex + 2 * s + look_x, eye_y - 1 * s + look_y], fill=(255, 255, 255, 255))
 
-    # 9. പുരികങ്ങൾ
-    brow_y = 192 * s
+    # പുരികങ്ങൾ (Eyebrows)
+    brow_y = head_cy - 46 * s
     for side in (-1, 1):
-        bx1 = cx + side * 24 * s
-        bx2 = cx + side * 78 * s
+        bx1 = head_cx + side * 20 * s
+        bx2 = head_cx + side * 64 * s
         if emotion == "angry":
-            y1, y2 = brow_y + 10 * s, brow_y - 10 * s
+            y1, y2 = brow_y + 8 * s, brow_y - 8 * s
         elif emotion in ("sad", "scared"):
-            y1, y2 = brow_y - 8 * s, brow_y + 10 * s
+            y1, y2 = brow_y - 6 * s, brow_y + 8 * s
         elif emotion in ("surprised", "happy", "laughing"):
-            y1, y2 = brow_y - 10 * s, brow_y - 12 * s
+            y1, y2 = brow_y - 8 * s, brow_y - 10 * s
         else:
             y1, y2 = brow_y, brow_y - 2 * s
-        d.line([(bx1, y1), (bx2, y2)], fill=hair, width=8 * s)
+        d.line([(bx1, y1), (bx2, y2)], fill=hair, width=7 * s)
 
-    # 10. മൂക്ക്
-    d.arc([cx - 10 * s, 252 * s, cx + 12 * s, 282 * s], start=290, end=110, fill=outline, width=4 * s)
+    # മൂക്ക്
+    d.arc([head_cx - 8 * s, head_cy + 4 * s, head_cx + 10 * s, head_cy + 28 * s], start=290, end=110, fill=outline, width=4 * s)
 
-    # 11. ചുണ്ടുകളും സംസാര ചലനവും
-    my = 324 * s
+    # ചുണ്ടുകൾ & Lip Sync
+    my = head_cy + 62 * s
     if is_speaking and mouth_open > 0.14:
-        open_h = int((10 + mouth_open * 28) * s)
-        open_w = int((22 + mouth_open * 16) * s)
-        d.ellipse([cx - open_w, my - open_h // 2, cx + open_w, my + open_h], fill=(153, 27, 45, 255), outline=outline, width=5 * s)
+        open_h = int((8 + mouth_open * 24) * s)
+        open_w = int((18 + mouth_open * 14) * s)
+        d.ellipse([head_cx - open_w, my - open_h // 2, head_cx + open_w, my + open_h], fill=(153, 27, 45, 255), outline=outline, width=4 * s)
         if mouth_open > 0.42:
-            d.pieslice([cx - open_w + 6 * s, my, cx + open_w - 6 * s, my + open_h + 4 * s], start=180, end=360, fill=(244, 114, 132, 255))
+            d.pieslice([head_cx - open_w + 5 * s, my, head_cx + open_w - 5 * s, my + open_h + 3 * s], start=180, end=360, fill=(244, 114, 132, 255))
     else:
         if emotion in ("happy", "laughing"):
-            d.arc([cx - 32 * s, my - 14 * s, cx + 32 * s, my + 20 * s], start=15, end=165, fill=outline, width=6 * s)
+            d.arc([head_cx - 26 * s, my - 12 * s, head_cx + 26 * s, my + 16 * s], start=15, end=165, fill=outline, width=5 * s)
         elif emotion in ("sad", "angry", "scared"):
-            d.arc([cx - 28 * s, my + 4 * s, cx + 28 * s, my + 28 * s], start=195, end=345, fill=outline, width=6 * s)
+            d.arc([head_cx - 24 * s, my + 4 * s, head_cx + 24 * s, my + 24 * s], start=195, end=345, fill=outline, width=5 * s)
         elif emotion == "surprised":
-            d.ellipse([cx - 14 * s, my - 8 * s, cx + 14 * s, my + 18 * s], fill=(153, 27, 45, 255), outline=outline, width=5 * s)
+            d.ellipse([head_cx - 12 * s, my - 6 * s, head_cx + 12 * s, my + 14 * s], fill=(153, 27, 45, 255), outline=outline, width=4 * s)
         else:
-            d.line([(cx - 24 * s, my + 4 * s), (cx + 24 * s, my + 4 * s)], fill=outline, width=6 * s)
+            d.line([(head_cx - 20 * s, my + 3 * s), (head_cx + 20 * s, my + 3 * s)], fill=outline, width=5 * s)
 
     if role in ("father", "grandpa"):
-        d.arc([cx - 38 * s, 294 * s, cx + 38 * s, 322 * s], start=190, end=350, fill=hair, width=9 * s)
+        d.arc([head_cx - 32 * s, head_cy + 38 * s, head_cx + 32 * s, head_cy + 62 * s], start=190, end=350, fill=hair, width=8 * s)
 
-    final_sprite = canvas.resize((520, 780), resample=Image.Resampling.LANCZOS)
+    # 6. മുൻവശത്തെ പ്രധാന കൈ (Front Action Arm)
+    front_shoulder = (cx + 76 * s + torso_shift_x, shoulder_y + 24 * s)
+    pocket_pos = (cx + 58 * s, hip_y + 38 * s)
+
+    if action == "bend_pickup":
+        # കുനിഞ്ഞ് നിലത്ത് നിന്ന് നാണയം/വസ്തു എടുക്കുന്നു
+        reach_y = int((shoulder_y + 245 + bend_factor * 265) * s)
+        reach_x = int((front_shoulder[0] + 65 + bend_factor * 85) * s)
+        front_elbow = ((front_shoulder[0] + reach_x) // 2 + 18 * s, (front_shoulder[1] + reach_y) // 2)
+        front_hand = (reach_x, reach_y)
+    elif action == "point_ground":
+        # താഴെ നിലത്തേക്ക് വിരൽ ചൂണ്ടി കാണിക്കുന്നു
+        front_elbow = (front_shoulder[0] + 75 * s, front_shoulder[1] + 95 * s)
+        front_hand = (front_shoulder[0] + 155 * s, front_shoulder[1] + 185 * s)
+    elif action == "show_item":
+        # കയ്യിലുള്ള നാണയം/വസ്തു ഉയർത്തി കാണിക്കുന്നു
+        bob = int(math.sin(global_frame * 0.25) * 8 * s)
+        front_elbow = (front_shoulder[0] + 78 * s, front_shoulder[1] + 75 * s)
+        front_hand = (front_shoulder[0] + 135 * s, front_shoulder[1] - 18 * s + bob)
+    elif action == "give_item":
+        # മറ്റേ കഥാപാത്രത്തിന് നേരെ കൈ നീട്ടി നൽകുന്നു
+        ext = int(min(1.0, action_progress * 1.4) * 55 * s)
+        front_elbow = (front_shoulder[0] + 95 * s, front_shoulder[1] + 45 * s)
+        front_hand = (front_shoulder[0] + 175 * s + ext, front_shoulder[1] + 25 * s)
+    elif action == "pocket_pull":
+        # പോക്കറ്റിൽ നിന്ന് എടുത്ത് ഉയർത്തി കാണിക്കുന്നു
+        t_pull = min(1.0, action_progress * 1.35)
+        start_hx, start_hy = pocket_pos
+        end_hx, end_hy = front_shoulder[0] + 135 * s, front_shoulder[1] - 15 * s
+        hx = int(start_hx * (1 - t_pull) + end_hx * t_pull)
+        hy = int(start_hy * (1 - t_pull) + end_hy * t_pull)
+        front_elbow = (front_shoulder[0] + 85 * s, max(front_shoulder[1] + 55 * s, hy + 45 * s))
+        front_hand = (hx, hy)
+    elif action == "think":
+        # താടിയിൽ കൈ വെച്ച് ആലോചിക്കുന്നു
+        front_elbow = (front_shoulder[0] + 68 * s, front_shoulder[1] + 35 * s)
+        front_hand = (head_cx + 35 * s, head_cy + 95 * s)
+    elif action == "celebrate":
+        front_elbow = (front_shoulder[0] + 75 * s, front_shoulder[1] - 45 * s)
+        front_hand = (front_shoulder[0] + 95 * s, front_shoulder[1] - 145 * s)
+    elif action == "talk_gesture" or is_speaking:
+        # സംസാരിക്കുമ്പോൾ സ്വാഭാവികമായി കൈ അനക്കുന്നു
+        gest = int(mouth_open * 48 * s + math.sin(global_frame * 0.35) * 14 * s)
+        front_elbow = (front_shoulder[0] + 68 * s, front_shoulder[1] + 85 * s)
+        front_hand = (front_shoulder[0] + 122 * s, front_shoulder[1] + 28 * s - gest)
+    else:
+        front_elbow = (front_shoulder[0] + 24 * s, front_shoulder[1] + 125 * s)
+        front_hand = (front_shoulder[0] + 18 * s - sway, front_shoulder[1] + 242 * s)
+
+    draw_arm(d, front_shoulder, front_elbow, front_hand, shirt, skin, outline, s)
+
+    final_sprite = canvas.resize((640, 1280), resample=Image.Resampling.LANCZOS)
+    hx_1x = front_hand[0] // s
+    hy_1x = front_hand[1] // s
+    px_1x = pocket_pos[0] // s
+    py_1x = pocket_pos[1] // s
+
     if flip_x:
         final_sprite = final_sprite.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-    return final_sprite
+        hx_1x = 640 - hx_1x
+        px_1x = 640 - px_1x
+
+    return final_sprite, (hx_1x, hy_1x), (px_1x, py_1x)
 
 
-def draw_dialogue_card(
+def draw_optional_top_caption(
     frame: Image.Image,
-    speaker_role: str,
     malayalam_text: str,
-    font_name: ImageFont.FreeTypeFont,
     font_body: ImageFont.FreeTypeFont,
-):
-    """വൃത്തിയുള്ള മലയാളം സംഭാഷണ കാർഡും കഥാപാത്രത്തിന്റെ പേരും വരയ്ക്കുന്നു"""
+) -> Image.Image:
+    """SHOW_SUBTITLES=true ആണെങ്കിൽ മാത്രം മുകളിൽ ചെറിയ, കാഴ്ച മറയ്ക്കാത്ത സബ്‌ടൈറ്റിൽ കാണിക്കുന്നു"""
     overlay = Image.new("RGBA", frame.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(overlay)
-
-    theme = ROLE_THEMES.get(speaker_role, ROLE_THEMES["narrator"])
-    badge_color = theme["badge"] + (245,)
-    label = ROLE_LABELS_ML.get(speaker_role, "കഥാപാത്രം")
-
-    box_x1, box_y1 = 64, 1430
-    box_x2, box_y2 = WIDTH - 64, 1810
-
-    d.rounded_rectangle([box_x1 + 6, box_y1 + 10, box_x2 + 6, box_y2 + 10], radius=36, fill=(15, 23, 42, 110))
-    d.rounded_rectangle([box_x1, box_y1, box_x2, box_y2], radius=36, fill=(255, 255, 255, 242), outline=(30, 41, 59, 255), width=5)
-
-    d.rounded_rectangle([box_x1 + 36, box_y1 - 30, box_x1 + 330, box_y1 + 34], radius=24, fill=badge_color, outline=(255, 255, 255, 255), width=4)
-    d.text((box_x1 + 183, box_y1 + 2), label, font=font_name, fill=(255, 255, 255, 255), anchor="mm")
-
-    wrapped = textwrap.fill(malayalam_text.strip(), width=28)
-    lines = wrapped.split("\n")[:4]
-    y_cursor = box_y1 + 78
+    wrapped = textwrap.fill(malayalam_text.strip(), width=34)
+    lines = wrapped.split("\n")[:2]
+    y_cursor = 88
     for line in lines:
-        d.text((WIDTH // 2, y_cursor), line, font=font_body, fill=(15, 23, 42, 255), anchor="ma")
-        y_cursor += 72
-
-    combined = Image.alpha_composite(frame.convert("RGBA"), overlay)
-    return combined.convert("RGB")
+        d.text(
+            (WIDTH // 2, y_cursor),
+            line,
+            font=font_body,
+            fill=(255, 255, 255, 245),
+            stroke_width=4,
+            stroke_fill=(15, 23, 42, 235),
+            anchor="ma",
+        )
+        y_cursor += 52
+    return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
 
 
 def generate_soft_bgm(total_seconds: float, bgm_wav_path: str):
-    """കോപ്പിറൈറ്റ് പ്രശ്നങ്ങളില്ലാത്ത മൃദുവായ പശ്ചാത്തല സംഗീതം നിർമ്മിക്കുന്നു"""
     sr = 24000
     n_samples = int(total_seconds * sr)
     t = np.linspace(0, total_seconds, n_samples, endpoint=False)
@@ -393,9 +640,9 @@ def generate_soft_bgm(total_seconds: float, bgm_wav_path: str):
 
 
 def render_cartoon_video(scenes: list, temp_dir: str, output_mp4: str):
-    """എല്ലാ സീനുകളും ഓഡിയോയും സിങ്ക് ചെയ്ത് 1080x1920 30fps MP4 വീഡിയോ നിർമ്മിക്കുന്നു"""
-    font_name = load_malayalam_font(36)
-    font_body = load_malayalam_font(48)
+    """Full-Body കഥാപാത്രങ്ങൾ, ആക്ഷനുകൾ, നാണയം/വസ്തുക്കൾ, ലിപ്-സിങ്ക് എന്നിവ ചേർത്ത് വീഡിയോ നിർമ്മിക്കുന്നു"""
+    show_subtitles = os.getenv("SHOW_SUBTITLES", "false").strip().lower() in ("1", "true", "yes")
+    font_body = load_malayalam_font(38) if show_subtitles else None
 
     master_voice_wav = os.path.join(temp_dir, "master_voice.wav")
     sr = 24000
@@ -462,22 +709,29 @@ def render_cartoon_video(scenes: list, temp_dir: str, output_mp4: str):
             bg_full = bg_cache[setting]
 
             left_char = sc.get("left_character", "boy")
-            right_char = sc.get("right_character", "girl")
+            right_char = sc.get("right_character", "friend")
             speaker = sc.get("speaker", left_char)
             emotion = sc.get("emotion", "neutral")
+            action = sc.get("action", "talk_gesture")
+            prop = sc.get("prop", "none")
+            prop_state = sc.get("prop_state", "none")
+            shot = sc.get("shot", "full_body")
             line_text = sc.get("text", "")
 
             n_frames = len(envelope)
             for f_idx in range(n_frames):
                 progress = f_idx / float(max(1, n_frames - 1))
                 ease = progress * progress * (3 - 2 * progress)
-                zoom = 1.0 + 0.06 * ease
+
+                # ക്യാമറ ഫ്രെയിമിംഗ് (Full-body vs Medium shot)
+                base_zoom = 1.24 if shot == "medium" else 1.0
+                zoom = base_zoom + 0.05 * ease
                 crop_w = int(WIDTH / zoom)
                 crop_h = int(HEIGHT / zoom)
 
-                pan_shift = -35 if speaker == left_char else (35 if speaker == right_char else 0)
+                pan_shift = -30 if speaker == left_char else (30 if speaker == right_char else 0)
                 cx_bg = (bg_full.width // 2) + int(pan_shift * ease)
-                cy_bg = bg_full.height // 2
+                cy_bg = (bg_full.height // 2) - (130 if shot == "medium" else 0)
                 x1 = max(0, min(bg_full.width - crop_w, cx_bg - crop_w // 2))
                 y1 = max(0, min(bg_full.height - crop_h, cy_bg - crop_h // 2))
 
@@ -485,44 +739,94 @@ def render_cartoon_video(scenes: list, temp_dir: str, output_mp4: str):
                     (WIDTH, HEIGHT), resample=Image.Resampling.BILINEAR
                 )
 
+                # കഥാപാത്രങ്ങളുടെ സ്ഥാനവും വലുപ്പവും
+                char_mult = 1.22 if shot == "medium" else 0.96
+                ground_foot_y = 2050 if shot == "medium" else 1715
+
                 blink = (global_frame % 95) in (0, 1, 2)
                 mouth_val = envelope[f_idx]
 
+                left_hand_screen = (360, 1180)
+                right_hand_screen = (720, 1180)
+
+                # ഇടതുവശത്തെ കഥാപാത്രം
                 if left_char and left_char != "narrator":
                     l_speaking = speaker == left_char
                     l_emo = emotion if l_speaking else "neutral"
-                    l_sprite = render_character_sprite(
+                    l_act = action if l_speaking else "idle"
+                    l_sprite, l_hand, l_pocket = render_full_body_character(
                         role=left_char,
                         emotion=l_emo,
                         mouth_open=mouth_val if l_speaking else 0.0,
                         blink=blink,
                         is_speaking=l_speaking,
+                        action=l_act,
+                        action_progress=progress,
+                        global_frame=global_frame,
                         flip_x=False,
                     )
-                    scale = ROLE_THEMES.get(left_char, {}).get("scale", 1.0)
-                    bounce = int(abs(math.sin(global_frame * 0.45)) * 10 * mouth_val) if l_speaking else int(math.sin(global_frame * 0.08) * 3)
+                    scale = ROLE_THEMES.get(left_char, {}).get("scale", 1.0) * char_mult
                     sw, sh = int(l_sprite.width * scale), int(l_sprite.height * scale)
                     l_resized = l_sprite.resize((sw, sh), resample=Image.Resampling.LANCZOS)
-                    frame.paste(l_resized, (45, 725 - (sh - 780) - bounce), l_resized)
+                    paste_x = -20 if shot == "medium" else 10
+                    paste_y = ground_foot_y - int(1210 * scale)
+                    frame.paste(l_resized, (paste_x, paste_y), l_resized)
+                    left_hand_screen = (paste_x + int(l_hand[0] * scale), paste_y + int(l_hand[1] * scale))
 
+                # വലതുവശത്തെ കഥാപാത്രം
                 if right_char and right_char != "narrator" and right_char != left_char:
                     r_speaking = speaker == right_char
                     r_emo = emotion if r_speaking else "neutral"
-                    r_sprite = render_character_sprite(
+                    r_act = action if r_speaking else "idle"
+                    r_sprite, r_hand, r_pocket = render_full_body_character(
                         role=right_char,
                         emotion=r_emo,
                         mouth_open=mouth_val if r_speaking else 0.0,
                         blink=((global_frame + 32) % 95) in (0, 1, 2),
                         is_speaking=r_speaking,
+                        action=r_act,
+                        action_progress=progress,
+                        global_frame=global_frame,
                         flip_x=True,
                     )
-                    scale = ROLE_THEMES.get(right_char, {}).get("scale", 1.0)
-                    bounce = int(abs(math.sin(global_frame * 0.45)) * 10 * mouth_val) if r_speaking else int(math.cos(global_frame * 0.08) * 3)
+                    scale = ROLE_THEMES.get(right_char, {}).get("scale", 1.0) * char_mult
                     sw, sh = int(r_sprite.width * scale), int(r_sprite.height * scale)
                     r_resized = r_sprite.resize((sw, sh), resample=Image.Resampling.LANCZOS)
-                    frame.paste(r_resized, (WIDTH - sw - 45, 725 - (sh - 780) - bounce), r_resized)
+                    paste_x = WIDTH - sw + (20 if shot == "medium" else -10)
+                    paste_y = ground_foot_y - int(1210 * scale)
+                    frame.paste(r_resized, (paste_x, paste_y), r_resized)
+                    right_hand_screen = (paste_x + int(r_hand[0] * scale), paste_y + int(r_hand[1] * scale))
 
-                frame = draw_dialogue_card(frame, speaker, line_text, font_name, font_body)
+                # നാണയം / വസ്തുക്കൾ (Props) കൃത്യമായ സ്ഥാനത്ത് വരയ്ക്കുന്നു
+                if prop and prop != "none":
+                    prop_layer = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+                    pd = ImageDraw.Draw(prop_layer)
+                    spk_hand = left_hand_screen if speaker == left_char else right_hand_screen
+                    lst_hand = right_hand_screen if speaker == left_char else left_hand_screen
+                    phase = global_frame / float(FPS)
+
+                    if prop_state == "ground":
+                        if action == "bend_pickup" and progress > 0.52:
+                            # കുനിഞ്ഞ് എടുത്ത ശേഷം കയ്യിൽ ഇരിക്കുന്നു
+                            draw_prop(pd, prop, spk_hand[0], spk_hand[1], scale=1.15, phase=phase)
+                        else:
+                            # റോഡിൽ/നിലത്ത് കിടക്കുന്നു
+                            gx = WIDTH // 2
+                            gy = ground_foot_y - 18
+                            pd.ellipse([gx - 34, gy + 14, gx + 34, gy + 28], fill=(0, 0, 0, 90))
+                            draw_prop(pd, prop, gx, gy, scale=1.1, phase=phase)
+                    elif prop_state in ("speaker_hand", "pocket_to_hand"):
+                        draw_prop(pd, prop, spk_hand[0], spk_hand[1], scale=1.2, phase=phase)
+                    elif prop_state == "transfer":
+                        t_x = int(spk_hand[0] * (1 - ease) + lst_hand[0] * ease)
+                        t_y = int(spk_hand[1] * (1 - ease) + lst_hand[1] * ease) - int(math.sin(ease * math.pi) * 45)
+                        draw_prop(pd, prop, t_x, t_y, scale=1.2, phase=phase)
+
+                    frame = Image.alpha_composite(frame.convert("RGBA"), prop_layer).convert("RGB")
+
+                # SHOW_SUBTITLES=true ആണെങ്കിൽ മാത്രം മുകളിൽ ചെറിയ സബ്‌ടൈറ്റിൽ
+                if show_subtitles and font_body is not None:
+                    frame = draw_optional_top_caption(frame, line_text, font_body)
 
                 proc.stdin.write(frame.tobytes())
                 global_frame += 1
