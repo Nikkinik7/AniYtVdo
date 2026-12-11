@@ -122,7 +122,7 @@ class Transform:
         self.cx_px = WIDTH * SS / 2.0
         # The caption band covers the bottom ~20% of the frame, so the camera focus sits at
         # 40% of the height (the middle of the free area) instead of the true centre.
-        self.cy_px = HEIGHT * SS * 0.40
+        self.cy_px = HEIGHT * SS * 0.47
 
     def px(self, x, y):
         return ((x - self.cam.x) * self.zx + self.cx_px, (y - self.cam.y) * self.zy + self.cy_px)
@@ -527,10 +527,12 @@ def _caption_frame(frame: Image.Image, text: str, font):
     if not clean:
         return frame
     d = ImageDraw.Draw(frame)
-    x0, y0, x1, y1 = 60, 1560, WIDTH - 60, 1820
-    d.rounded_rectangle([x0, y0, x1, y1], radius=34, fill=(15, 23, 42), outline=(56, 189, 248), width=4)
-    lines = wrap_by_pixels(clean, font, (x1 - x0) - 80)[:4]
-    gap = 62
+    # Captions sit in the TOP safe zone under the hook banner: YouTube draws the channel name,
+    # title and description over the bottom of a Short, so nothing important goes there.
+    x0, y0, x1, y1 = 60, 250, WIDTH - 60, 450
+    d.rounded_rectangle([x0, y0, x1, y1], radius=30, fill=(15, 23, 42), outline=(56, 189, 248), width=4)
+    lines = wrap_by_pixels(clean, font, (x1 - x0) - 80)[:3]
+    gap = 58
     cy = (y0 + y1) / 2.0
     _draw_text_lines(d, ((x0 + x1) / 2.0, cy), lines, font, (255, 255, 255), gap)
     return frame

@@ -168,11 +168,23 @@ def draw_coconut_tree(draw: ImageDraw.ImageDraw, base_x: int, base_y: int, trunk
     top_x = base_x + int(trunk_h * 0.08)
     top_y = base_y - trunk_h
     draw.line([(base_x, base_y), (top_x, top_y)], fill=trunk_c, width=22)
-    for ang in (-150, -115, -65, -30, 15, 165):
+    dark_leaf = tuple(max(0, c - 22) for c in leaf_c)
+    for ang in (-160, -125, -95, -60, -25, 10, 150):
         rad = math.radians(ang)
-        ex = top_x + int(math.cos(rad) * 145)
-        ey = top_y + int(math.sin(rad) * 95) + 25
-        draw.line([(top_x, top_y), (ex, ey)], fill=leaf_c, width=16)
+        length = 150 if abs(ang) in (25, 160, 10, 150) else 125
+        left_pts, right_pts = [], []
+        for k in range(0, 21):
+            t = k / 20.0
+            # frond rises out of the crown, then droops under its own weight
+            x = top_x + math.cos(rad) * length * t
+            y = top_y + math.sin(rad) * length * t * 0.8 + 70 * t * t
+            width = 17 * math.sin(math.pi * min(1.0, t * 1.05)) ** 0.8 + 2
+            nx, ny = -math.sin(rad), math.cos(rad)
+            left_pts.append((x + nx * width, y + ny * width))
+            right_pts.append((x - nx * width, y - ny * width))
+        leaf = left_pts + right_pts[::-1]
+        draw.polygon(leaf, fill=leaf_c, outline=dark_leaf)
+    draw.ellipse([top_x - 9, top_y - 9, top_x + 9, top_y + 9], fill=trunk_c)
 
 
 def create_dynamic_background(bg_spec: dict) -> Image.Image:
@@ -618,6 +630,27 @@ def render_closeup_insert(
     return img
 
 
+AUTO_PALETTE = [
+    {"skin_rgb": [234, 180, 146], "hair_rgb": [26, 24, 32], "shirt_rgb": [46, 125, 238], "bottom_rgb": [36, 52, 84], "gender": "male"},
+    {"skin_rgb": [180, 120, 80], "hair_rgb": [26, 24, 32], "shirt_rgb": [238, 80, 80], "bottom_rgb": [120, 20, 40], "gender": "female"},
+    {"skin_rgb": [141, 85, 36], "hair_rgb": [20, 18, 22], "shirt_rgb": [34, 197, 94], "bottom_rgb": [51, 65, 85], "gender": "male"},
+    {"skin_rgb": [224, 172, 130], "hair_rgb": [120, 72, 40], "shirt_rgb": [245, 158, 11], "bottom_rgb": [30, 41, 59], "gender": "female"},
+    {"skin_rgb": [198, 134, 96], "hair_rgb": [226, 230, 238], "shirt_rgb": [168, 85, 247], "bottom_rgb": [71, 85, 105], "gender": "male", "age_group": "elderly"},
+    {"skin_rgb": [255, 219, 172], "hair_rgb": [60, 40, 30], "shirt_rgb": [14, 165, 233], "bottom_rgb": [30, 58, 138], "gender": "female", "age_group": "child"},
+]
+
+
+def auto_char_spec(char_id: str, index: int = 0) -> dict:
+    """A distinct, complete character for an id the script did not define."""
+    base = AUTO_PALETTE[index % len(AUTO_PALETTE)]
+    spec = {"name": str(char_id), "entity_kind": "human", "age_group": base.get("age_group", "adult"), "scale": 1.0,
+            "hair_style": "long" if base["gender"] == "female" else "wavy",
+            "bottom_type": "saree" if base["gender"] == "female" and base.get("age_group") != "child" else "pants",
+            "voice_role": "man" if base["gender"] == "male" else "mother"}
+    spec.update(dict(base))
+    return spec
+
+
 def draw_dynamic_prop(
     draw: ImageDraw.ImageDraw,
     prop_spec: dict,
@@ -658,6 +691,31 @@ def draw_dynamic_prop(
 
     outline = (28, 24, 34, 255)
     ow = max(2, int(4 * scale))
+    if "umbrella" in name or "കുട" in name:
+        # canopy with ribs; the handle runs down from the canopy tip to (cx, cy)
+        top_y = cy - int(95 * scale)
+        rx = int(110 * scale)
+        canopy = [(cx - rx, cy - int(20 * scale))]
+        for k in range(0, 13):
+            a = math.pi + math.pi * k / 12.0
+            canopy.append((cx + int(math.cos(a) * rx), cy - int(20 * scale) + int(math.sin(a) * int(70 * scale))))
+        draw.polygon(canopy, fill=(220, 38, 38, 255), outline=outline)
+        for k in range(1, 6):
+            x_end = cx - rx + int(2 * rx * k / 6.0)
+            draw.line([(cx, top_y), (x_end, cy - int(20 * scale))], fill=(254, 240, 138, 255), width=max(1, ow - 2))
+        draw.line([(cx, top_y), (cx, cy + int(110 * scale))], fill=outline, width=max(3, ow + 1))
+        draw.arc([cx - int(16 * scale), cy + int(96 * scale), cx + int(16 * scale), cy + int(128 * scale)], 0, 180, fill=outline, width=max(3, ow))
+        return
+    if "book" in name or "പുസ്തക" in name:
+        w, h = int(70 * scale), int(90 * scale)
+        draw.rounded_rectangle([cx - w // 2, cy - h // 2, cx + w // 2, cy + h // 2], radius=int(6 * scale), fill=(37, 99, 235, 255), outline=outline, width=ow)
+        draw.rectangle([cx - w // 2 + 6, cy - h // 2 + 6, cx + w // 2 - 6, cy + h // 2 - 6], fill=(254, 252, 232, 255))
+        return
+    if "bag" in name or "ബാഗ്" in name:
+        w, h = int(92 * scale), int(78 * scale)
+        draw.arc([cx - int(24 * scale), cy - h // 2 - int(34 * scale), cx + int(24 * scale), cy - h // 2 + int(14 * scale)], 180, 360, fill=outline, width=max(3, ow))
+        draw.rounded_rectangle([cx - w // 2, cy - h // 2, cx + w // 2, cy + h // 2], radius=int(14 * scale), fill=(120, 53, 15, 255), outline=outline, width=ow)
+        return
     if "phone" in name or "mobile" in name or "alarm" in name:
         w, h = int(42 * scale), int(76 * scale)
         draw.rounded_rectangle([cx - w // 2, cy - h // 2, cx + w // 2, cy + h // 2], radius=int(10 * scale), fill=(30, 41, 59, 255), outline=outline, width=ow)
@@ -999,8 +1057,8 @@ def render_full_body_character(
         if is_seated_bench:
             d.rounded_rectangle([cx - 84 * s, hip_y - 22 * s, cx + 84 * s, hip_y + 62 * s], radius=24 * s, fill=pants, outline=outline, width=ow)
             for lx in (cx - 48 * s, cx + 48 * s):
-                d.line([(lx, hip_y + 45 * s), (lx, foot_y - 35 * s)], fill=outline, width=44 * s)
-                d.line([(lx, hip_y + 45 * s), (lx, foot_y - 35 * s)], fill=pants if garment == "pants" else skin, width=32 * s)
+                d.line([(lx, hip_y + 45 * s), (lx, foot_y - 35 * s)], fill=outline, width=58 * s)
+                d.line([(lx, hip_y + 45 * s), (lx, foot_y - 35 * s)], fill=pants if garment == "pants" else skin, width=46 * s)
                 d.rounded_rectangle([lx - 24 * s, foot_y - 45 * s, lx + 34 * s, foot_y - 12 * s], radius=14 * s, fill=shoes, outline=outline, width=4 * s)
         else:
             knee_bend_x = int(bend_factor * 28 * s)
@@ -1030,8 +1088,8 @@ def render_full_body_character(
                 d.line([(cx - 94 * s - flare, foot_y - 46 * s), (cx + 94 * s + flare, foot_y - 46 * s)], fill=border_c, width=10 * s)
             elif garment == "skirt":
                 for hx, ax, ay in [(left_hip[0], left_ankle[0], left_ankle[1]), (right_hip[0], right_ankle[0], right_ankle[1])]:
-                    d.line([(hx, hip_y + 80 * s), (ax, ay)], fill=outline, width=34 * s)
-                    d.line([(hx, hip_y + 80 * s), (ax, ay)], fill=skin, width=24 * s)
+                    d.line([(hx, hip_y + 80 * s), (ax, ay)], fill=outline, width=48 * s)
+                    d.line([(hx, hip_y + 80 * s), (ax, ay)], fill=skin, width=36 * s)
                 d.polygon(
                     [
                         (cx - 78 * s, hip_y - 10 * s),
@@ -1090,8 +1148,17 @@ def render_full_body_character(
         (cx + 84 * s, hip_y + 12 * s),
         (cx - 84 * s, hip_y + 12 * s),
     ]
-    d.polygon(torso_pts, fill=torso_fill, outline=outline)
-    d.line(torso_pts + [torso_pts[0]], fill=outline, width=ow)
+    # rounded shoulders and a softly rounded hem (was a sharp trapezoid)
+    d.rounded_rectangle(
+        [cx - 96 * s + torso_shift_x, shoulder_y, cx + 96 * s + torso_shift_x, hip_y + 12 * s],
+        radius=58 * s, fill=torso_fill, outline=outline, width=ow, corners=(True, True, True, True),
+    )
+    # soft side shading gives the torso volume
+    shade = blend_rgb(torso_fill[:3], (0, 0, 0), 0.14)
+    d.rounded_rectangle(
+        [cx + 40 * s + torso_shift_x, shoulder_y + 40 * s, cx + 92 * s + torso_shift_x, hip_y + 4 * s],
+        radius=40 * s, fill=shade,
+    )
     if not is_bathing and not is_facing_board:
         d.polygon([(tcx - 42 * s, shoulder_y), (tcx, shoulder_y + 56 * s), (tcx + 42 * s, shoulder_y)], fill=collar, outline=outline)
 
@@ -1112,7 +1179,7 @@ def render_full_body_character(
         d.line([(tcx - 56 * s, shoulder_y), (tcx - 64 * s, hip_y - 20 * s)], fill=(250, 204, 21, 255), width=14 * s)
         d.line([(tcx + 56 * s, shoulder_y), (tcx + 64 * s, hip_y - 20 * s)], fill=(250, 204, 21, 255), width=14 * s)
 
-    d.rounded_rectangle([head_cx - 26 * s, head_cy + 92 * s, head_cx + 26 * s, shoulder_y + 18 * s], radius=14 * s, fill=skin_shadow, outline=outline, width=ow)
+    d.rounded_rectangle([head_cx - 33 * s, head_cy + 80 * s, head_cx + 33 * s, shoulder_y + 26 * s], radius=22 * s, fill=skin_shadow, outline=outline, width=ow)
 
     if is_facing_board:
         d.rounded_rectangle([head_cx - 104 * s, head_cy - 118 * s, head_cx + 104 * s, head_cy + 114 * s], radius=96 * s, fill=hair, outline=outline, width=ow)
@@ -1120,7 +1187,12 @@ def render_full_body_character(
             d.ellipse([head_cx - 46 * s, head_cy - 155 * s, head_cx + 46 * s, head_cy - 75 * s], fill=hair, outline=outline, width=ow)
     else:
         if hair_style == "long":
-            d.rounded_rectangle([head_cx - 116 * s, head_cy - 65 * s, head_cx + 116 * s, head_cy + 165 * s], radius=80 * s, fill=hair, outline=outline, width=ow)
+            # long hair: two side locks that fall past the jaw. A full block behind the face
+            # showed a dark rim under the chin, which read as a beard.
+            for side in (-1, 1):
+                lx_ = head_cx + side * 100 * s
+                d.rounded_rectangle([lx_ - 22 * s, head_cy - 60 * s, lx_ + 22 * s, head_cy + 160 * s],
+                                    radius=20 * s, fill=hair, outline=outline, width=4 * s)
         elif hair_style == "braids":
             for side in (-1, 1):
                 bx = head_cx + side * 105 * s
@@ -1442,7 +1514,7 @@ def apply_ambient_effects(
             d.line([(rx, ry), (rx - 14, ry + 48)], fill=(219, 234, 254, 155), width=3)
 
     if sparkles:
-        for si in range(12):
+        for si in range(6):
             sx = int((math.sin(si * 2.1 + global_frame * 0.03) * 0.42 + 0.5) * WIDTH)
             sy = int(((si * 173 - global_frame * 4) % (HEIGHT - 300)) + 150)
             sr = 5 + (si % 4) * 2
@@ -1494,16 +1566,17 @@ def draw_end_screen_overlay(
     overlay = Image.new("RGBA", frame.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(overlay)
 
-    d.rounded_rectangle([70, 1480, WIDTH - 70, 1820], radius=34, fill=(15, 23, 42, 225), outline=(56, 189, 248, 255), width=5)
+    # Subscribe card in the TOP safe zone. YouTube draws the channel name, title and
+    # description over the bottom of a Short, so the card must not sit low on the frame.
+    d.rounded_rectangle([70, 300, WIDTH - 70, 640], radius=34, fill=(15, 23, 42, 230), outline=(56, 189, 248, 255), width=5)
     wrapped = textwrap.fill(clean_end, width=28)
     lines = wrapped.split("\n")[:2]
-    yc = 1535
+    yc = 352
     for line in lines:
         d.text((WIDTH // 2, yc), line, font=font_title, fill=(255, 255, 255, 255), anchor="ma")
         yc += 62
-
-    d.rounded_rectangle([WIDTH // 2 - 230, 1705, WIDTH // 2 + 230, 1785], radius=40, fill=(220, 38, 38, 255), outline=(255, 255, 255, 255), width=4)
-    d.text((WIDTH // 2, 1745), "സബ്സ്ക്രൈബ് ചെയ്യൂ!", font=font_sub, fill=(255, 255, 255, 255), anchor="mm")
+    d.rounded_rectangle([WIDTH // 2 - 240, 508, WIDTH // 2 + 240, 592], radius=42, fill=(220, 38, 38, 255), outline=(255, 255, 255, 255), width=4)
+    d.text((WIDTH // 2, 550), "സബ്സ്ക്രൈബ് ചെയ്യൂ!", font=font_sub, fill=(255, 255, 255, 255), anchor="mm")
 
     return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
 
@@ -1519,6 +1592,13 @@ def render_cartoon_video(
 ):
     if not isinstance(character_cast, dict):
         character_cast = {}
+
+    def resolve_char(cid):
+        """Cast entry, or a distinct generated character. Never another character's look."""
+        spec = character_cast.get(cid)
+        if isinstance(spec, dict):
+            return spec
+        return auto_char_spec(cid, index=sum(ord(c) for c in str(cid)))
 
     font_tag = load_malayalam_font(28)
     font_hook = load_malayalam_font(38)
@@ -1552,9 +1632,9 @@ def render_cartoon_video(
             third_id = str(sc.get("third_char_id", "none")).strip()
             speaker_id = str(sc.get("speaker_id", left_id)).strip()
 
-            left_spec = character_cast.get(left_id, {"entity_kind": "human", "name": left_id})
-            right_spec = character_cast.get(right_id, {"entity_kind": "human", "name": right_id}) if right_id != "none" else {}
-            third_spec = character_cast.get(third_id, {"entity_kind": "human", "name": third_id}) if third_id != "none" else {}
+            left_spec = resolve_char(left_id)
+            right_spec = resolve_char(right_id) if right_id != "none" else {}
+            third_spec = resolve_char(third_id) if third_id != "none" else {}
 
             left_name = str(sc.get("left_name") or left_spec.get("name", "")).strip()
             right_name = str(sc.get("right_name") or right_spec.get("name", "")).strip()
@@ -1666,7 +1746,7 @@ def render_cartoon_video(
                         x_slots = [280, 800] if len(distinct_ids) == 2 else [190, 540, 890]
                         run_zoom = 0.86 + 0.12 * ease
                         for gi, (cid, sx_center) in enumerate(zip(distinct_ids[:3], x_slots)):
-                            cspec = character_cast.get(cid, left_spec)
+                            cspec = resolve_char(cid)
                             g_act = "run" if active_action == "run" else "walk"
                             spr, _, _ = render_full_body_character(
                                 char_spec=cspec,
@@ -1696,7 +1776,7 @@ def render_cartoon_video(
                             x_slots = [230, 540, 850]
 
                         for bi, (cid, sx_center) in enumerate(zip(bench_ids[:3], x_slots)):
-                            cspec = character_cast.get(cid, left_spec)
+                            cspec = resolve_char(cid)
                             is_spk = cid == speaker_id
                             b_act = active_action if is_spk else "sit_bench"
                             b_emo = emotion if is_spk else "happy"
@@ -1849,6 +1929,8 @@ def render_cartoon_video(
                                 draw_dynamic_prop(pd, prop_spec, WIDTH // 2, ground_foot_y - 22, scale=1.15, phase=phase)
                         elif prop_state in ("speaker_hand", "pocket_to_hand"):
                             draw_dynamic_prop(pd, prop_spec, spk_hand[0], spk_hand[1], scale=1.2, phase=phase)
+                        elif prop_state == "overhead":
+                            draw_dynamic_prop(pd, prop_spec, spk_hand[0] - 40, 575, scale=1.3, phase=phase)
                         elif prop_state == "center_table":
                             ty = 1235 if active_framing == "bench_group" else (ground_foot_y - 340)
                             draw_dynamic_prop(pd, prop_spec, WIDTH // 2, ty, scale=1.35, phase=phase)

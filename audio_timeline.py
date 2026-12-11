@@ -94,7 +94,7 @@ def build_timeline(scenes: list, temp_dir: str):
          "mood": e["scene"].get("mood", "calm"), "sfx": e["scene"].get("sfx", "none")}
         for e in entries
     ]
-    render_bgm(spans, total_sec + 0.5, bgm)
+    render_bgm(spans, total_sec + 0.5, bgm, voice=voice)
     return entries, master_voice, bgm, total_sec
 
 
@@ -110,7 +110,12 @@ class FrameWriter:
             "-i", voice_wav,
             "-i", bgm_wav,
             "-filter_complex",
-            "[1:a]volume=1.0[v];[2:a]volume=0.22[b];[v][b]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+            # voice: gentle compression (TTS has high peaks), music ~13 dB under it, then a
+            # loudness normalisation to -15 LUFS with a -3 dBTP ceiling (leaves room for AAC encoding overshoot)
+            "[1:a]acompressor=threshold=0.25:ratio=2:attack=10:release=150:makeup=1[v];"
+            "[2:a]volume=0.22[b];"
+            "[v][b]amix=inputs=2:duration=first:dropout_transition=2,"
+            "loudnorm=I=-15:TP=-3:LRA=11[aout]",
             "-map", "0:v", "-map", "[aout]",
             "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "160k",

@@ -39,6 +39,15 @@ VOICE_CAST = {
     "man": "Charon",
 }
 
+def clean_tts_text(text: str) -> str:
+    """Only the words a character says. Removes stage directions in [] () {} and collapses spaces."""
+    t = str(text or "")
+    t = re.sub(r"\[[^\]]*\]|\([^\)]*\)|\{[^\}]*\}", " ", t)
+    # a leading instruction such as "Say the following in a calm tone: ..." is never spoken
+    t = re.sub(r"^\s*(say|speak|read|narrate)\b[^:\n]{0,160}:\s*", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t
+
 MAX_KEYS = 10
 TRANSIENT_MARKERS = ("500", "502", "503", "504", "overloaded", "unavailable", "deadline", "timeout", "internal")
 HARD_MARKERS = ("429", "quota", "resource_exhausted", "rate limit", "404", "not found", "not supported",
@@ -190,13 +199,11 @@ class GeminiMultiRouter:
         if not text:
             raise ValueError("Empty scene text cannot be synthesized.")
         voice_name = VOICE_CAST.get(str(role).lower(), "Puck")
-        # The style instruction goes into the prompt for every model (the old code only
-        # did this for one model name, through an SDK class that may not exist).
-        # Gemini TTS speaks the text after the colon, not the instruction itself.
-        prompt = (
-            f"Say the following in a natural, conversational Malayalam tone with {emotion} emotion, "
-            f"at a normal everyday pace: {text}"
-        )
+        # Send ONLY the spoken words. Any instruction in the prompt is read aloud by the TTS model
+        # (that was the bug). Emotion and character colour are applied afterwards by prosody.py.
+        prompt = clean_tts_text(text)
+        if not prompt:
+            raise ValueError("Nothing left to speak after removing stage directions.")
         last_error = None
 
         for key_idx, api_key in enumerate(self.api_keys, start=1):

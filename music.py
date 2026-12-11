@@ -31,6 +31,14 @@ MOODS = {
 }
 MOOD_NAMES = tuple(MOODS.keys())
 
+# how loud each mood sits in the mix (energetic moods push forward, emotional ones stay close)
+MOOD_LEVEL = {
+    "calm": 0.55, "happy": 0.90, "sad": 0.60, "tense": 0.80,
+    "adventure": 1.00, "warm": 0.65, "curious": 0.75, "playful": 0.92,
+}
+# how much the music drops under speech (the voice always stays on top)
+DUCK_DEPTH = 0.60
+
 _SCALES = {
     "major": [0, 2, 4, 5, 7, 9, 11],
     "minor": [0, 2, 3, 5, 7, 8, 10],
@@ -55,6 +63,30 @@ def _scale_freq(cfg, degree: int) -> float:
     scale = _SCALES[cfg["scale"]]
     octave, idx = divmod(degree, len(scale))
     return cfg["root"] * 2.0 ** ((scale[idx] + 12 * octave) / 12.0)
+
+
+def _add_pluck(out, start, freq, dur, amp, decay):
+    i0 = int(start * SR)
+    n = min(int(dur * SR), len(out) - i0)
+    if n <= 0 or i0 >= len(out):
+        return
+    t = np.arange(n, dtype=np.float32) / SR
+    env = np.minimum(1.0, t / 0.004)
+    wave = (np.sin(2 * np.pi * freq * t) * np.exp(-decay * t)
+            + 0.45 * np.sin(2 * np.pi * 2 * freq * t) * np.exp(-2.2 * decay * t)
+            + 0.18 * np.sin(2 * np.pi * 3 * freq * t) * np.exp(-3.5 * decay * t))
+    out[i0:i0 + n] += (wave * env * amp).astype(np.float32)
+
+
+def _add_kick(out, start, amp):
+    i0 = int(start * SR)
+    n = min(int(0.22 * SR), len(out) - i0)
+    if n <= 0:
+        return
+    t = np.arange(n, dtype=np.float32) / SR
+    f = 48.0 + 70.0 * np.exp(-t * 28.0)  # pitch drop gives the thump
+    phase = 2 * np.pi * np.cumsum(f) / SR
+    out[i0:i0 + n] += (np.sin(phase) * np.exp(-t * 14.0) * amp).astype(np.float32)
 
 
 def _add_tone(out, start, freq, dur, amp, kind="sine", decay=None):
@@ -98,15 +130,23 @@ def _render_procedural(mood: str, n_samples: int) -> np.ndarray:
         tones = [_scale_freq(cfg, base + k) for k in (0, 2, 4)]
         # soft pad under the chord
         for f in tones:
-            _add_tone(out, t, f / 2.0, chord_len + 0.6, cfg["pad"] * 0.35, kind="triangle", decay=0.9)
+            low = f / 2.0
+            # bass pads: keep them but quieter, and add the octave above so they still
+            # read on laptop and phone speakers (the reference's low-end rule)
+            pad_amp = cfg["pad"] * (0.35 if low >= 130.8 else 0.30)
+            _add_tone(out, t, low, chord_len + 0.6, pad_amp, kind="triangle", decay=0.9)
+            if low < 130.8:
+                _add_tone(out, t, low * 2, chord_len + 0.6, pad_amp * 0.8, kind="triangle", decay=0.9)
         # plucked arpeggio over the chord
         k = 0
         s = 0.0
         while s < chord_len - 1e-6 and t + s < total:
             f = tones[k % 3] * (2.0 if (k // 3) % 2 == 1 and cfg["bpm"] > 100 else 1.0)
-            _add_tone(out, t + s, f, 0.5, cfg["pluck"] * 0.5, kind="sine", decay=5.0)
+            _add_pluck(out, t + s, f, 0.9, cfg["pluck"] * 0.7, decay=4.5)
             if cfg["hat"] > 0:
-                _add_hat(out, t + s, cfg["hat"])
+                _add_hat(out, t + s, cfg["hat"] * 2.2)
+            if cfg["hat"] > 0 and k % cfg["steps"] == 0 and cfg["bpm"] >= 100:
+                _add_kick(out, t + s, 0.16)
             s += step
             k += 1
         t += chord_len
@@ -152,7 +192,20 @@ def _smooth_mask(mask: np.ndarray, width: int) -> np.ndarray:
     return ((cs[hi] - cs[lo]) / np.maximum(1, hi - lo)).astype(np.float32)
 
 
-def render_bgm(scene_spans: list, total_sec: float, out_path: str):
+def _duck_curve(voice, n):
+    """0..1 per sample: 1 while the voice speaks, smoothed so the music moves gently."""
+    if voice is None or len(voice) == 0:
+        return np.zeros(n, dtype=np.float32)
+    v = np.zeros(n, dtype=np.float32)
+    m = min(n, len(voice))
+    v[:m] = np.abs(voice[:m].astype(np.float32)) / 32768.0
+    win = int(0.05 * SR)
+    env = _smooth_mask(v, win)  # running average (np.convolve would be far too slow for 2 minutes)
+    active = np.clip(env / 0.02, 0.0, 1.0)
+    return _smooth_mask(active, int(0.30 * SR))
+
+
+def render_bgm(scene_spans: list, total_sec: float, out_path: str, voice=None):
     """
     scene_spans: list of dicts {"start": sec, "dur": sec, "mood": str, "sfx": str}
     Writes a mono 24 kHz WAV: mood music + scene sound effects, crossfaded between moods.
@@ -174,8 +227,12 @@ def render_bgm(scene_spans: list, total_sec: float, out_path: str):
             i0 = max(0, int(s["start"] * SR))
             i1 = min(n, int((s["start"] + s["dur"]) * SR))
             mask[i0:i1] = 1.0
-        gain = _smooth_mask(mask, width)
+        gain = _smooth_mask(mask, width) * MOOD_LEVEL.get(mood, 0.7)
         mix += track[:n] * gain * 0.9
+
+    # the score drops under speech and swells in the pauses (the reference's dynamic shape)
+    speech = _duck_curve(voice, n)
+    mix *= (1.0 - DUCK_DEPTH * speech)
 
     # scene sound effects at each scene start
     for s in scene_spans:
