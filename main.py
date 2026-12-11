@@ -40,9 +40,9 @@ def parse_mode_command(raw_text: str) -> tuple:
 
 def validate_general_scene_integrity(story_data: dict) -> dict:
     """
-    ഏത് ടോപ്പിക്കിനും ബാധകമായ ജനറൽ പരിശോധന:
-    1. ഒരാൾ മാത്രമുള്ള സീനിൽ ഒരേ കഥാപാത്രത്തെ ഡ്യൂപ്ലിക്കേറ്റ് ആക്കാതെ solo_center ആക്കുന്നു.
-    2. സീനിൽ പറയുന്ന ആക്ഷൻ വികാരത്തിനൊത്ത് പൊരുത്തപ്പെടുത്തുന്നു.
+    ഏത് പുതിയ കഥയ്ക്കും (Topic) സ്വന്തം നിലയിൽ ലോജിക്കൽ പരിശോധന നടത്തുന്നു:
+    1. കഥാപാത്രങ്ങളുടെ ഡ്യൂപ്ലിക്കേഷൻ തടയുന്നു.
+    2. സീനിലെ വൈകാരികാവസ്ഥയ്ക്ക് (sad/scared/crying/sick_bed) വിരുദ്ധമായ സന്തോഷ/കൈവീശൽ ആക്ഷനുകൾ ഒഴിവാക്കുന്നു.
     3. അനാവശ്യ പ്രോപ്പുകൾ ഒഴിവാക്കുന്നു.
     """
     cast = story_data.setdefault("character_cast", {})
@@ -63,9 +63,27 @@ def validate_general_scene_integrity(story_data: dict) -> dict:
         if len(distinct) <= 1 and sc.get("framing") in ("two_shot", "group_walk"):
             sc["framing"] = "solo_center"
 
-        act = str(sc.get("action", "talk_gesture")).strip()
-        if act in ("wave_hi", "pat_head", "namaste", "celebrate") and sc.get("emotion") == "neutral":
+        emo = str(sc.get("emotion", "neutral")).lower().strip()
+        act = str(sc.get("action", "talk_gesture")).lower().strip()
+        txt = str(sc.get("text", ""))
+
+        # Never smile or wave happily when scene is sad/scared/ill/crying
+        if emo in ("sad", "scared", "angry") or any(w in txt for w in ("രോഗ", "പനി", "അവശ", "കരഞ്ഞ", "മാപ്പ്", "വിഷമ")):
+            if act in ("wave_hi", "celebrate"):
+                sc["action"] = "sick_bed" if any(w in txt for w in ("രോഗ", "പനി", "അവശ")) else "crying"
+            if emo in ("happy", "laughing"):
+                sc["emotion"] = "sad"
+        elif act in ("wave_hi", "pat_head", "namaste", "celebrate") and emo == "neutral":
             sc["emotion"] = "happy"
+
+        # If a phone call is mentioned in closeup_insert, ensure insert_type is incoming_call (not alarm_phone)
+        ins = sc.get("insert_spec")
+        if sc.get("framing") == "closeup_insert" and isinstance(ins, dict):
+            if any(w in txt for w in ("കോൾ", "വിളി", "ഫോൺ")):
+                if str(ins.get("insert_type", "")).lower() == "alarm_phone":
+                    ins["insert_type"] = "incoming_call"
+                    if not ins.get("sub_text"):
+                        ins["sub_text"] = "ഫോൺ കോൾ വരുന്നു"
 
         pspec = sc.get("prop_spec")
         if not isinstance(pspec, dict) or str(pspec.get("name", "none")).lower() in ("", "none", "null"):
@@ -78,49 +96,37 @@ def validate_general_scene_integrity(story_data: dict) -> dict:
 SCRIPT_SYSTEM_PROMPT = """
 You are an elite Malayalam YouTube Shorts storyteller, retention strategist, and universal 2D animation director.
 
-1. NATURAL PACING & TIGHT DURATION (~48 TO 62 SECONDS — ZERO PADDING OR DRAGGING):
-   - Structure the story into **9 to 11 crisp, tightly paced scenes**.
-   - Keep each scene's spoken `"text"` concise and natural (**9 to 14 Malayalam words** per scene, ~120–145 words total).
-   - Never stretch sentences or add filler words just to make the video longer. Every scene must match the exact duration of its spoken line.
+1. DIRECT STORY ENTRY — NO SPOKEN HEADING / TITLE ANNOUNCEMENT:
+   - **NEVER** start Scene 1 by reading out a title or heading like "ഇന്നത്തെ കഥ..." or "...എന്നൊരു മകന്റെ കഥ".
+   - Jump **straight into the story action** in the first 3–5 seconds with a gripping hook line (`verbal_hook`, <12 words) + top `text_hook` (<=8 words, **NO emojis**), letting the viewer discover the meaning as the story unfolds.
 
-2. STORYTELLING MODE (`requested_mode`: "NARRATION" vs "DIALOGUE" vs "AUTO"):
-   - If `requested_mode == "NARRATION"` (or `AUTO` for a story/topic):
-     - Set `"story_mode": "NARRATION"`.
-     - Write clear, engaging third-person Malayalam narration describing the action as it unfolds visually.
-   - If `requested_mode == "DIALOGUE"` (or `AUTO` for a dialogue):
-     - Set `"story_mode": "DIALOGUE"`.
-     - Write crisp, natural character dialogues with distinct `voice_role`s and expressive lip-sync.
+2. SCENE-BY-SCENE LOGICAL CONTINUITY (FOR ANY NEW TOPIC — AUTOMATICALLY PLANNED):
+   - For **every single scene**, the AI must explicitly plan and match:
+     a) **Exact Location / Background (`bg_spec.setting_name`):** Office work -> `"office"`; house verandah/porch -> `"house_verandah"`; home bedroom -> `"bedroom_home"`; dawn bedroom -> `"bedroom_dawn"`; classroom -> `"classroom"`; road/travel -> `"village_road"` or `"dawn_path"`; kitchen -> `"kitchen"`; hospital -> `"hospital"`; temple/pond/tea_shop/beach/forest/fish_market. Never keep the same background when the character moves to a different place!
+     b) **Exact Characters & Count (`character_cast` + `left_char_id` / `right_char_id`):** Define every distinct character with accurate `age_group` (`"child"`, `"adult"`, `"elderly"`), `gender`, `scale`, attire, and `voice_role`. Never duplicate the same character ID in a scene.
+     c) **Exact Screen Insert (`insert_spec`):** Show `"insert_type": "incoming_call"` with caller name & `"ഫോൺ കോൾ വരുന്നു"` for incoming phone calls; `"alarm_phone"` ONLY when an alarm clock/morning wake-up alarm is actually part of the story; `"notebook_write"` for writing a note; `"chat_screen"` for messages.
+     d) **Exact Physical Action & Facial Emotion (`action` + `emotion`):**
+        - Ill / weak person resting: `"action": "sick_bed"`, `"emotion": "sad"`.
+        - Apologizing / crying emotionally: `"action": "crying"`, `"emotion": "sad"`.
+        - Greeting / waving / affectionate patting / prayer: `"wave_hi"`, `"pat_head"`, `"namaste"` with `"emotion": "happy"`.
+        - Walking / running / sitting / cooking / picking up / holding / thinking / head_in_hands / talk_gesture: match `"happy"`, `"laughing"`, `"surprised"`, `"sad"`, `"angry"`, `"scared"`, or `"neutral"` logically to what is happening in that exact moment.
 
-3. UNIVERSAL MULTI-CHARACTER & PHYSICAL ACTION RULES (FOR ANY TOPIC):
-   - **Rule A — Every Mentioned Character Must Appear Visually:** Whenever the story mentions a second or third person, animal, or group (e.g., friend, mother, father, teacher, shopkeeper, children, doctor, police, dog, bird), define each one as a separate entry (`char_2`, `char_3`...) in `character_cast` with appropriate age, gender, attire, and scale, and place them in `right_char_id` / `third_char_id` using `"framing": "two_shot"`, `"bench_group"`, or `"group_walk"`.
-   - **Rule B — Never Duplicate the Same Character:** Never put the same character ID in both `left_char_id` and `right_char_id`. If a character is alone in a scene, use `"framing": "solo_center"` and `"right_char_id": "none"`.
-   - **Rule C — Expressive Actions & Facial Emotions:** Every scene MUST have a specific physical action and matching facial emotion (`happy`, `laughing`, `surprised`, `sad`, `angry`, `scared`, `neutral`):
-     - Greeting / waving: `"action": "wave_hi"`, `"emotion": "happy"`
-     - Affectionately patting someone's head: `"action": "pat_head"`, `"emotion": "happy"`
-     - Respectful greeting / prayer (`namaste`): `"action": "namaste"`, `"emotion": "happy"`
-     - Walking / running: `"action": "walk"` or `"run"`
-     - Sitting at desk / bench: `"action": "sit_bench"`, `"whisper_cover"`, `"raise_hand"`, `"eat_food"`
-     - Writing on board: `"action": "write_board"`
-     - Waking up / bathing / cooking: `"wake_up_bed"`, `"bathe_pond"`, `"apply_tilak"`, `"cook_stir"`, `"taste_spicy"`
-     - Object interactions: `"bend_pickup"`, `"point_ground"`, `"show_item"`, `"hold_item"`, `"give_item"`, `"pocket_pull"`
-     - Reactions: `"head_in_hands"`, `"think"`, `"celebrate"`, `"glitch"`, `"talk_gesture"`
-   - **Rule D — Brief Close-up Inserts (`closeup_insert`):** Use `"framing": "closeup_insert"` ONLY for brief visual beats (alarm screen, handwritten note, phone chat) so the story immediately cuts back to character action.
-
-4. MANDATORY VIRAL HOOK & CTA AUDIT (ZERO EMOJIS IN ON-SCREEN TEXT):
-   - **Scene 1 (First 3–5 seconds):** Punchy `verbal_hook` (<12 words) + top `text_hook` (<=8 words, **NO emojis**) + compelling opening visual.
-   - **Final Scene:** Satisfying twist/takeaway + spoken Subscribe & Comment CTA + `end_screen_text` (**NO emojis**).
+3. NATURAL PACING & TIGHT DURATION (~48 TO 62 SECONDS — ZERO PADDING):
+   - Generate **9 to 11 crisp, tightly paced scenes** (**9 to 14 Malayalam words** per scene, ~120–145 words total) at normal 1.0x everyday storytelling speed.
+   - End the final scene with a clear Subscribe + Comment prompt in spoken Malayalam AND `end_screen_text` (**NO emojis**).
 
 Allowed entity_kind: "human", "robot", "animal".
 Allowed framings: "solo_center", "two_shot", "bench_group", "group_walk", "closeup_insert", "split_3".
-Allowed actions: "idle", "wave_hi", "pat_head", "namaste", "walk", "run", "sit_bench", "write_board", "raise_hand", "whisper_cover", "eat_food", "wake_up_bed", "bathe_pond", "apply_tilak", "cook_stir", "taste_spicy", "bend_pickup", "point_ground", "show_item", "hold_item", "give_item", "pocket_pull", "head_in_hands", "think", "celebrate", "talk_gesture".
-Allowed preset setting_name values (plus custom bg_shapes): "classroom", "school_ground", "bedroom_dawn", "dawn_path", "temple_pond", "kerala_temple", "tea_shop", "village_road", "kitchen", "fish_market", "hospital", "beach", "forest", "bus_rain", "night_sky".
+Allowed actions: "idle", "wave_hi", "pat_head", "namaste", "crying", "sick_bed", "walk", "run", "sit_bench", "write_board", "raise_hand", "whisper_cover", "eat_food", "wake_up_bed", "bathe_pond", "apply_tilak", "cook_stir", "taste_spicy", "bend_pickup", "point_ground", "show_item", "hold_item", "give_item", "pocket_pull", "head_in_hands", "think", "celebrate", "talk_gesture".
+Allowed insert_type: "incoming_call", "alarm_phone", "notebook_write", "chat_screen", "custom_insert".
+Allowed preset setting_name values (plus custom bg_shapes): "office", "house_verandah", "bedroom_home", "bedroom_dawn", "classroom", "school_ground", "dawn_path", "temple_pond", "kerala_temple", "tea_shop", "village_road", "kitchen", "fish_market", "hospital", "beach", "forest", "bus_rain", "night_sky".
 
 Return STRICT JSON with this schema:
 {
   "story_mode": "NARRATION",
   "hook_audit": {
     "hook_type_used": "Result / Mistake / Number / Question / Secret",
-    "verbal_hook": "Exact <12-word opening hook spoken in Scene 1",
+    "verbal_hook": "Exact <12-word story hook spoken in Scene 1 (NO title announcement)",
     "text_hook": "Exact <=8-word top screen hook banner (NO emojis)",
     "visual_hook": "Opening visual hook description",
     "modification_note": "Short Malayalam summary"
@@ -131,7 +137,7 @@ Return STRICT JSON with this schema:
   "end_screen_text": "Short punchy Malayalam closing question (max 50 chars, NO emojis)",
   "character_cast": {
     "char_1": {
-      "name": "രാഹുൽ",
+      "name": "കഥാപാത്രം 1",
       "entity_kind": "human",
       "gender": "male",
       "age_group": "adult",
@@ -152,14 +158,14 @@ Return STRICT JSON with this schema:
       "right_char_id": "none",
       "third_char_id": "none",
       "speaker_id": "char_1",
-      "emotion": "surprised",
+      "emotion": "neutral",
       "shot": "full_body",
-      "action": "hold_item",
-      "sfx": "pop",
-      "prop_state": "speaker_hand",
+      "action": "talk_gesture",
+      "sfx": "none",
+      "prop_state": "none",
       "prop_spec": {"name": "none", "shapes": []},
-      "bg_spec": {"setting_name": "village_road"},
-      "text": "ഒരൊറ്റ ദിവസം കൊണ്ട് ജീവിതം മാറ്റിമറിച്ച ആ അപ്രതീക്ഷിത സംഭവം!"
+      "bg_spec": {"setting_name": "office"},
+      "text": "ഓഫീസിലെ തിരക്കിനിടയിൽ ഫോൺ സ്ക്രീനിൽ തുടർച്ചയായി മിന്നിമറഞ്ഞ ആ പേര് അവൻ അവഗണിച്ചു."
     }
   ]
 }
@@ -182,15 +188,17 @@ def main():
 
     try:
         router = GeminiMultiRouter()
-        send_telegram(f"🔍 മോഡ്: {requested_mode} | സീനുകളും കഥാപാത്രങ്ങളും ആക്ഷനുകളും തയ്യാറാക്കുന്നു...")
+        send_telegram(f"🔍 മോഡ്: {requested_mode} | സീനുകളുടെ പശ്ചാത്തലം, ആക്ഷൻ, ഇമോഷൻ, Hook എന്നിവ തയ്യാറാക്കുന്നു...")
 
         story_data = router.generate_json(
             prompt=(
                 f"requested_mode = {requested_mode}\n"
                 "Create a tightly paced 9-to-11 scene animated short JSON (~50-60 seconds total, "
-                "9-14 Malayalam words per scene, zero filler). Define every character/animal/group "
-                "mentioned in the story as distinct entries in character_cast and match exact actions "
-                "(wave_hi, pat_head, namaste, walk, run, sit_bench, etc.) and facial emotions:\n\n"
+                "9-14 Malayalam words per scene, zero title announcement at start). "
+                "For every scene, ensure the background setting (office, house_verandah, bedroom_home, "
+                "village_road, hospital, etc.), character count/ages, screen insert (incoming_call vs "
+                "alarm_phone), and physical action + facial emotion (crying, sick_bed, wave_hi, pat_head, "
+                "namaste, walk, run, etc.) match the narrative with strict logical consistency:\n\n"
                 f"{cleaned_script}"
             ),
             system_instruction=SCRIPT_SYSTEM_PROMPT,
@@ -236,7 +244,8 @@ def main():
             total_audio_sec += dur
             print(
                 f"[Scene {idx + 1}/{len(scenes)}] framing={sc.get('framing')} | "
-                f"right={sc.get('right_char_id')} | action={sc.get('action')}: {dur:.2f}s"
+                f"bg={(sc.get('bg_spec') or {}).get('setting_name')} | action={sc.get('action')} | "
+                f"emo={sc.get('emotion')}: {dur:.2f}s"
             )
 
         send_telegram(f"🎨 ശബ്ദം റെഡിയായി (ദൈർഘ്യം: {total_audio_sec:.1f} സെക്കൻഡ്)! 2D ആനിമേഷൻ റെൻഡർ ചെയ്യുന്നു...")
@@ -256,7 +265,7 @@ def main():
             video_path=final_video,
             title=story_data.get("yt_title", "Malayalam 2D Cartoon Story #shorts"),
             description=story_data.get("yt_description", "#MalayalamShorts #Animation"),
-            tags=story_data.get("yt_tags", ["malayalam cartoon", "malayalam shorts"]),
+            tags=story_data.get("yt_tags", ["malayalam animation", "malayalam story", "kerala stories", "malayalam shorts"]),
             privacy_status=privacy,
         )
 
