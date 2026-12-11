@@ -208,6 +208,9 @@ def create_dynamic_background(bg_spec: dict) -> Image.Image:
     preset_palettes = {
         "classroom": ((248, 240, 218), (232, 218, 188), (156, 108, 72)),
         "school_ground": ((112, 198, 248), (218, 242, 255), (216, 178, 118)),
+        "office": ((226, 236, 248), (241, 245, 249), (120, 130, 148)),
+        "house_verandah": ((125, 198, 248), (224, 242, 254), (168, 116, 76)),
+        "bedroom_home": ((244, 236, 222), (226, 212, 192), (146, 98, 64)),
         "bedroom_dawn": ((24, 32, 62), (48, 62, 102), (92, 64, 46)),
         "dawn_path": ((18, 28, 64), (44, 68, 118), (34, 58, 44)),
         "temple_pond": ((34, 58, 108), (94, 146, 198), (32, 118, 178)),
@@ -244,7 +247,42 @@ def create_dynamic_background(bg_spec: dict) -> Image.Image:
 
     cx_mid = bw // 2
 
-    if "classroom" in setting:
+    if "office" in setting:
+        # Office interior: glass partition wall, desk & monitor, potted plant, tiled floor (NOT bedroom/road!)
+        draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
+        for ty in range(horizon_y + 70, bh, 110):
+            draw.line([(0, ty), (bw, ty)], fill=(148, 163, 184), width=3)
+        # Glass office window looking out to city sky
+        draw.rounded_rectangle([240, 260, 740, 740], radius=16, fill=(186, 230, 253), outline=(71, 85, 105), width=14)
+        draw.line([(490, 260), (490, 740)], fill=(71, 85, 105), width=10)
+        # Wall board / schedule
+        draw.rounded_rectangle([840, 300, 1320, 660], radius=14, fill=(255, 255, 255), outline=(100, 116, 139), width=10)
+        for ly in range(370, 600, 65):
+            draw.line([(890, ly), (1250, ly)], fill=(148, 163, 184), width=8)
+        # Office desk & computer monitor
+        draw.rounded_rectangle([240, 1220, 1320, 1310], radius=14, fill=(100, 72, 48), outline=(51, 35, 22), width=8)
+        draw.rectangle([300, 1310, 360, 1720], fill=(71, 85, 105))
+        draw.rectangle([1200, 1310, 1260, 1720], fill=(71, 85, 105))
+        draw.rounded_rectangle([940, 960, 1240, 1210], radius=14, fill=(30, 41, 59), outline=(15, 23, 42), width=8)
+        draw.rectangle([965, 985, 1215, 1175], fill=(125, 211, 252))
+
+    elif "verandah" in setting or "varandha" in setting or "porch" in setting:
+        # Kerala House Verandah (Varandha): roof overhang, wooden pillars, courtyard & coconut trees
+        draw_coconut_tree(draw, 210, horizon_y, 520, dark_mode=False)
+        draw_coconut_tree(draw, bw - 210, horizon_y, 490, dark_mode=False)
+        # Sloped roof overhang above verandah
+        draw.polygon([(140, 220), (cx_mid, 90), (bw - 140, 220)], fill=(168, 68, 38), outline=(88, 34, 18))
+        # Verandah wall & doorway
+        draw.rectangle([260, 220, bw - 260, horizon_y], fill=(254, 246, 228), outline=(120, 82, 52), width=8)
+        draw.rectangle([cx_mid - 110, horizon_y - 360, cx_mid + 110, horizon_y], fill=(112, 72, 42), outline=(64, 38, 20), width=8)
+        # Wooden verandah pillars
+        for px in (300, bw - 340):
+            draw.rectangle([px, 215, px + 42, horizon_y + 120], fill=(120, 74, 42), outline=(64, 38, 20), width=6)
+        # Raised verandah floor
+        draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
+        draw.line([(0, horizon_y), (bw, horizon_y)], fill=(92, 58, 34), width=8)
+
+    elif "classroom" in setting:
         draw.rectangle([0, 0, bw, 195], fill=(116, 68, 38))
         for rx in range(60, bw, 180):
             draw.line([(rx, 0), (rx, 195)], fill=(78, 44, 24), width=14)
@@ -470,6 +508,38 @@ def render_closeup_insert(
         t = y / float(HEIGHT)
         c = (int(12 + 22 * t), int(18 + 28 * t), int(38 + 48 * t))
         d.line([(0, y), (WIDTH, y)], fill=c)
+
+    if insert_type == "incoming_call":
+        # Incoming Phone Call Screen (caller name, ringing waves, green answer & red decline)
+        pulse_r = int(math.sin(global_frame * 0.45) * 16)
+        cx, cy = WIDTH // 2, HEIGHT // 2 - 40
+        for ri in range(3):
+            rr = 330 + ri * 85 + pulse_r
+            d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], outline=(74, 222, 128), width=4)
+
+        d.rounded_rectangle([cx - 110, cy + 360, cx + 110, HEIGHT + 40], radius=55, fill=(224, 170, 136), outline=(28, 24, 34), width=6)
+
+        pw, ph = 490, 920
+        px1, py1 = cx - pw // 2, cy - ph // 2
+        px2, py2 = cx + pw // 2, cy + ph // 2
+        d.rounded_rectangle([px1, py1, px2, py2], radius=64, fill=(15, 23, 42), outline=(148, 163, 184), width=10)
+        d.rounded_rectangle([px1 + 24, py1 + 36, px2 - 24, py2 - 36], radius=46, fill=(20, 35, 58))
+
+        # Caller avatar circle
+        av_y = py1 + 215
+        d.ellipse([cx - 82, av_y - 82, cx + 82, av_y + 82], fill=(59, 130, 246), outline=(255, 255, 255), width=5)
+        d.ellipse([cx - 34, av_y - 45, cx + 34, av_y + 15], fill=(244, 194, 160))
+        d.pieslice([cx - 62, av_y + 12, cx + 62, av_y + 110], start=180, end=360, fill=(255, 255, 255))
+
+        use_font = font_ml_big if re.search(r"[\u0D00-\u0D7F]", raw_main) else font_latin_big
+        d.text((cx, cy + 25), raw_main, font=use_font, fill=(255, 255, 255), anchor="mm")
+        status_txt = raw_sub or "ഫോൺ കോൾ വരുന്നു"
+        d.text((cx, cy + 105), status_txt, font=font_ml_sub, fill=(134, 239, 172), anchor="mm")
+
+        # Decline (Red) & Accept (Green) buttons
+        d.ellipse([cx - 145, py2 - 210, cx - 55, py2 - 120], fill=(220, 38, 38), outline=(255, 255, 255), width=4)
+        d.ellipse([cx + 55, py2 - 210, cx + 145, py2 - 120], fill=(22, 163, 74), outline=(255, 255, 255), width=4)
+        return img
 
     if insert_type == "alarm_phone":
         shake_x = int(math.sin(global_frame * 1.8) * 16)
@@ -1128,7 +1198,9 @@ def render_full_body_character(
             if mouth_open > 0.42:
                 d.pieslice([head_cx - open_w + 5 * s, my, head_cx + open_w - 5 * s, my + open_h + 3 * s], start=180, end=360, fill=(244, 114, 132, 255))
         else:
-            if emotion in ("happy", "laughing") or action in ("namaste", "wave_hi", "pat_head", "celebrate"):
+            if action in ("crying", "sick_bed") or emotion in ("sad", "angry", "scared"):
+                d.arc([head_cx - 26 * s, my + 4 * s, head_cx + 26 * s, my + 26 * s], start=195, end=345, fill=outline, width=5 * s)
+            elif emotion in ("happy", "laughing") or action in ("namaste", "wave_hi", "pat_head", "celebrate"):
                 d.pieslice([head_cx - 32 * s, my - 10 * s, head_cx + 32 * s, my + 24 * s], start=0, end=180, fill=(255, 255, 255, 255), outline=outline, width=4 * s)
             elif emotion in ("sad", "angry", "scared"):
                 d.arc([head_cx - 24 * s, my + 4 * s, head_cx + 24 * s, my + 24 * s], start=195, end=345, fill=outline, width=5 * s)
@@ -1142,7 +1214,22 @@ def render_full_body_character(
     pocket_pos = (cx + 58 * s, hip_y + 38 * s)
     arm_sleeve = skin if is_bathing else shirt
 
-    if action == "wave_hi":
+    if action == "crying":
+        # Emotional crying / apology: head bowed slightly, hand near face, tears on cheeks
+        head_cy += int(18 * s)
+        front_elbow = (front_shoulder[0] + 62 * s, front_shoulder[1] + 55 * s)
+        front_hand = (head_cx + 34 * s, head_cy + 78 * s)
+        for tear_side in (-1, 1):
+            tx = head_cx + tear_side * 42 * s
+            ty_start = head_cy + 14 * s
+            ty_end = ty_start + int((22 + (global_frame * 3) % 28) * s)
+            d.line([(tx, ty_start), (tx, ty_end)], fill=(96, 165, 250, 240), width=5 * s)
+    elif action == "sick_bed":
+        # Weak/ill posture: slumped slightly, resting arm gently, no cheerful waving
+        head_cy += int(24 * s)
+        front_elbow = (front_shoulder[0] + 38 * s, front_shoulder[1] + 120 * s)
+        front_hand = (front_shoulder[0] + 22 * s, front_shoulder[1] + 215 * s)
+    elif action == "wave_hi":
         wave_dx = int(math.sin(global_frame * 0.48) * 44 * s)
         front_elbow = (front_shoulder[0] + 68 * s, front_shoulder[1] - 48 * s)
         front_hand = (front_shoulder[0] + 105 * s + wave_dx, head_cy - 68 * s)
@@ -1751,9 +1838,10 @@ def render_cartoon_video(
                         if not effective_solo and right_id and right_id != "none" and right_id != left_id:
                             r_active = speaker_id == right_id
                             r_lip_speaking = r_active and (not is_narration_voice or bool(sc.get("char_speaks_visually", False)))
-                            r_emo = emotion if r_active else "happy"
+                            r_emo = emotion if (r_active or emotion in ("sad", "scared", "angry")) else "happy"
                             r_kind = str(right_spec.get("entity_kind", "human")).lower()
-                            r_act = active_action if r_active else ("walk" if str(right_spec.get("age_group")) == "child" else "wave_hi")
+                            default_r_act = "sick_bed" if emotion in ("sad", "scared") and ("അച്ഛൻ" in right_name or "രോഗ" in right_name or "പനി" in right_name) else ("walk" if str(right_spec.get("age_group")) == "child" else ("wave_hi" if emotion in ("happy", "laughing") else "idle"))
+                            r_act = active_action if r_active else default_r_act
 
                             r_sprite, r_hand, r_head_top = render_full_body_character(
                                 char_spec=right_spec,
