@@ -12,13 +12,8 @@ function doPost(e) {
   const text = update.message.text.trim();
 
   if (chatId !== ALLOWED_CHAT_ID) return;
-  if (text === "/start" || text === "/help") {
-    replyTg(chatId,
-      "👋 സ്വാഗതം! ഏത് മോഡ് വേണമെന്ന് തുടക്കത്തിൽ എഴുതുക:\n\n" +
-      "📖 #narration <കഥ>  — കഥ പറയുന്ന ആനിമേഷൻ\n" +
-      "💬 #dialogue <സംഭാഷണം>  — കഥാപാത്രങ്ങൾ സംസാരിക്കുന്നത്\n" +
-      "🔬 #explain <വിഷയം>  — വിശദീകരണം, ഉദാ: #explain പെട്രോൾ പമ്പ് എങ്ങനെ പ്രവർത്തിക്കുന്നു\n\n" +
-      "മോഡ് എഴുതിയില്ലെങ്കിൽ ഞാൻ തന്നെ തിരഞ്ഞെടുക്കും.");
+  if (text === "/start") {
+    replyTg(chatId, "👋 സ്വാഗതം! നിങ്ങളുടെ കാർട്ടൂൺ കഥയോ സംഭാഷണമോ ഇവിടെ അയക്കുക. ഞാൻ ഉടൻ 2D ആനിമേഷൻ നിർമ്മിച്ച് YouTube-ൽ അപ്‌ലോഡ് ചെയ്യാം.");
     return;
   }
 

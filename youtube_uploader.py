@@ -1,12 +1,8 @@
 import os
-import time
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
-
-TRANSIENT_HTTP = (500, 502, 503, 504)
 
 
 def upload_to_youtube(
@@ -15,7 +11,6 @@ def upload_to_youtube(
     description: str,
     tags: list,
     privacy_status: str = "public",
-    max_retries: int = 4,
 ) -> str:
     client_id = os.getenv("YT_CLIENT_ID", "").strip()
     client_secret = os.getenv("YT_CLIENT_SECRET", "").strip()
@@ -33,9 +28,10 @@ def upload_to_youtube(
         scopes=["https://www.googleapis.com/auth/youtube.upload"],
     )
     creds.refresh(Request())
-    youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
 
-    clean_tags = [t.strip().lstrip("#") for t in tags if t and t.strip()][:25]
+    youtube = build("youtube", "v3", credentials=creds)
+
+    clean_tags = [t.strip().lstrip("#") for t in tags if t.strip()][:25]
     body = {
         "snippet": {
             "title": title[:98],
@@ -55,31 +51,10 @@ def upload_to_youtube(
     request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
 
     response = None
-    failures = 0
     while response is None:
-        try:
-            status, response = request.next_chunk()
-            failures = 0
-            if status:
-                print(f"[YouTube Upload] Progress: {int(status.progress() * 100)}%")
-        except HttpError as e:
-            if e.resp.status in TRANSIENT_HTTP and failures < max_retries:
-                failures += 1
-                wait = 2 ** failures
-                print(f"[YouTube Upload] HTTP {e.resp.status}, retry {failures} in {wait}s")
-                time.sleep(wait)
-                continue
-            raise
-        except (ConnectionError, TimeoutError, OSError) as e:
-            if failures < max_retries:
-                failures += 1
-                wait = 2 ** failures
-                print(f"[YouTube Upload] network error ({e}), retry {failures} in {wait}s")
-                time.sleep(wait)
-                continue
-            raise
+        status, response = request.next_chunk()
+        if status:
+            print(f"[YouTube Upload] Progress: {int(status.progress() * 100)}%")
 
     video_id = response.get("id")
-    if not video_id:
-        raise RuntimeError(f"YouTube did not return a video id: {response}")
     return f"https://youtube.com/shorts/{video_id}"
