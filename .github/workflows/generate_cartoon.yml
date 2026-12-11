@@ -1,4 +1,4 @@
-name: Auto 2D Malayalam Cartoon to YouTube
+name: Auto 2D Malayalam Animation to YouTube
 
 on:
   repository_dispatch:
@@ -6,14 +6,19 @@ on:
   workflow_dispatch:
     inputs:
       story_script:
-        description: "Malayalam Story or Dialogue Script"
+        description: "Malayalam story, dialogue, or topic (prefix #narration, #dialogue, or #explain)"
         required: true
         type: string
+
+# One video at a time, so two requests never fight over the same runner resources or quota.
+concurrency:
+  group: malayalam-animation-pipeline
+  cancel-in-progress: false
 
 jobs:
   build-and-upload:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
 
     steps:
       - name: Checkout Repository
@@ -23,25 +28,37 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
 
       - name: Install FFmpeg and Malayalam Fonts
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-noto-core libraqm0
+          # Fail now (not after a 10-minute render) if the Malayalam font is missing
+          test -f /usr/share/fonts/truetype/noto/NotoSansMalayalam-Bold.ttf
 
       - name: Install Python Dependencies
         run: |
           pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Generate 2D Cartoon & Upload to YouTube
+      - name: Compile check
+        run: python -m py_compile main.py gemini_router.py animator_2d.py explainer_diagram.py audio_timeline.py youtube_uploader.py
+
+      - name: Generate 2D Animation & Upload to YouTube
         env:
           STORY_SCRIPT: ${{ github.event.client_payload.story_script || github.event.inputs.story_script }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
           GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
           GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
           GEMINI_API_KEY_4: ${{ secrets.GEMINI_API_KEY_4 }}
           GEMINI_API_KEY_5: ${{ secrets.GEMINI_API_KEY_5 }}
+          GEMINI_API_KEY_6: ${{ secrets.GEMINI_API_KEY_6 }}
+          GEMINI_API_KEY_7: ${{ secrets.GEMINI_API_KEY_7 }}
+          GEMINI_API_KEY_8: ${{ secrets.GEMINI_API_KEY_8 }}
+          GEMINI_API_KEY_9: ${{ secrets.GEMINI_API_KEY_9 }}
+          GEMINI_API_KEY_10: ${{ secrets.GEMINI_API_KEY_10 }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
