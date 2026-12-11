@@ -1,11 +1,10 @@
 import os
 import re
 import math
-import wave
 import textwrap
-import subprocess
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, features
+from audio_timeline import FrameWriter, build_timeline
 
 WIDTH = 1080
 HEIGHT = 1920
@@ -60,6 +59,18 @@ def load_malayalam_font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default()
 
 
+def require_malayalam_font() -> str:
+    """Fail loudly (instead of drawing tofu boxes) when the Malayalam font is missing."""
+    for path in ML_FONT_PATHS:
+        if os.path.exists(path):
+            return path
+    raise RuntimeError(
+        "Malayalam font not found. Install it with: "
+        "sudo apt-get install fonts-noto-core libraqm0 "
+        "(expected /usr/share/fonts/truetype/noto/NotoSansMalayalam-Bold.ttf)"
+    )
+
+
 def load_latin_font(size: int) -> ImageFont.FreeTypeFont:
     for path in LATIN_FONT_PATHS + ML_FONT_PATHS:
         if os.path.exists(path):
@@ -68,38 +79,6 @@ def load_latin_font(size: int) -> ImageFont.FreeTypeFont:
             except Exception:
                 pass
     return ImageFont.load_default()
-
-
-def extract_lip_sync_envelope(wav_path: str, fps: int = FPS) -> list:
-    with wave.open(wav_path, "rb") as w:
-        sr = w.getframerate()
-        frames = w.readframes(w.getnframes())
-    samples = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
-    total_duration = len(samples) / float(sr)
-    num_video_frames = max(1, int(math.ceil(total_duration * fps)))
-    samples_per_frame = max(1, int(sr / fps))
-
-    rms_vals = []
-    for f in range(num_video_frames):
-        start = f * samples_per_frame
-        end = min(len(samples), start + samples_per_frame)
-        if start >= len(samples):
-            rms_vals.append(0.0)
-        else:
-            chunk = samples[start:end]
-            rms_vals.append(float(np.sqrt(np.mean(chunk ** 2))))
-
-    max_rms = max(rms_vals) if rms_vals else 1.0
-    if max_rms < 1e-5:
-        return [0.0] * num_video_frames
-
-    norm = [min(1.0, (v / max_rms) * 1.35) for v in rms_vals]
-    smoothed = []
-    for i in range(len(norm)):
-        prev_v = norm[i - 1] if i > 0 else norm[i]
-        next_v = norm[i + 1] if i + 1 < len(norm) else norm[i]
-        smoothed.append(0.25 * prev_v + 0.5 * norm[i] + 0.25 * next_v)
-    return smoothed
 
 
 def render_vector_primitives(
@@ -298,8 +277,14 @@ def create_dynamic_background(bg_spec: dict) -> Image.Image:
         draw.line([(cx_mid, 290), (cx_mid, 248)], fill=(30, 41, 59), width=6)
         draw.line([(cx_mid, 290), (cx_mid + 35, 290)], fill=(220, 38, 38), width=5)
         draw.rounded_rectangle([cx_mid - 200, 385, cx_mid + 200, 745], radius=16, fill=(32, 78, 58), outline=(112, 68, 38), width=16)
-        f_chalk = load_latin_font(44)
-        draw.text((cx_mid, 510), "12 + 5 = 17", font=f_chalk, fill=(248, 250, 252), anchor="mm")
+        board_text = strip_unsupported_glyphs(bg_spec.get("board_text", ""))
+        if board_text:
+            f_chalk = load_malayalam_font(44)
+            draw.text((cx_mid, 510), board_text[:24], font=f_chalk, fill=(248, 250, 252), anchor="mm")
+        else:
+            # generic chalk scribbles so the board never shows a fixed sum
+            for ly in (470, 530, 590):
+                draw.line([(cx_mid - 260, ly), (cx_mid + 260 - (ly % 3) * 40, ly)], fill=(226, 232, 240), width=5)
         draw.line([(cx_mid - 140, 610), (cx_mid + 140, 610)], fill=(253, 224, 71), width=5)
         draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
         draw.line([(0, horizon_y), (bw, horizon_y)], fill=(88, 56, 36), width=8)
@@ -383,6 +368,53 @@ def create_dynamic_background(bg_spec: dict) -> Image.Image:
         draw.polygon([(cx_mid - 230, horizon_y), (cx_mid + 230, horizon_y), (cx_mid + 580, bh), (cx_mid - 580, bh)], fill=(68, 74, 88))
         for ry in range(horizon_y + 70, bh, 190):
             draw.rectangle([cx_mid - 12, ry, cx_mid + 12, ry + 85], fill=(148, 163, 184))
+
+    elif "hospital" in setting:
+        draw.rectangle([0, 0, bw, horizon_y], fill=(236, 248, 244))
+        draw.rectangle([cx_mid - 80, 210, cx_mid + 80, 390], fill=(255, 255, 255), outline=(120, 140, 160), width=8)
+        draw.rectangle([cx_mid - 45, 238, cx_mid + 45, 362], fill=(220, 38, 38))
+        draw.rectangle([cx_mid - 12, 255, cx_mid + 12, 345], fill=(255, 255, 255))
+        draw.rectangle([cx_mid - 45, 283, cx_mid + 45, 317], fill=(255, 255, 255))
+        for wx in (150, 1010):
+            draw.rounded_rectangle([wx, 460, wx + 380, 880], radius=16, fill=(186, 230, 253), outline=(148, 163, 184), width=12)
+        draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
+        for ry in range(horizon_y + 90, bh, 150):
+            draw.line([(0, ry), (bw, ry)], fill=(186, 200, 210), width=3)
+        draw.rounded_rectangle([160, 1280, 1400, 1420], radius=40, fill=(255, 255, 255), outline=(148, 163, 184), width=8)
+
+    elif "beach" in setting:
+        draw.ellipse([1120, 180, 1280, 340], fill=(254, 249, 195))
+        draw.rectangle([0, horizon_y - 150, bw, horizon_y + 10], fill=(56, 160, 230))
+        for wy in range(horizon_y - 130, horizon_y, 46):
+            draw.arc([80, wy, 420, wy + 30], start=10, end=170, fill=(224, 242, 254), width=5)
+        draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
+        draw_coconut_tree(draw, bw - 230, horizon_y, 520, dark_mode=False)
+
+    elif "forest" in setting:
+        rnd = np.random.default_rng(11)
+        for _ in range(9):
+            tx = int(rnd.integers(40, bw - 40))
+            draw.rectangle([tx - 22, horizon_y - 520, tx + 22, horizon_y + 40], fill=(92, 58, 34))
+            draw.ellipse([tx - 170, horizon_y - 760, tx + 170, horizon_y - 300], fill=(34, 126, 52))
+        draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
+
+    elif "night_sky" in setting or "night" in setting:
+        rnd = np.random.default_rng(5)
+        for _ in range(60):
+            sx, sy = int(rnd.integers(20, bw - 20)), int(rnd.integers(20, horizon_y - 60))
+            r_ = int(rnd.integers(2, 6))
+            draw.ellipse([sx - r_, sy - r_, sx + r_, sy + r_], fill=(254, 252, 220))
+        draw.ellipse([1060, 240, 1200, 380], fill=(254, 249, 195))
+        draw.ellipse([1020, 220, 1160, 360], fill=top_c)
+        draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
+
+    elif "bus" in setting:
+        draw.rectangle([0, 0, bw, horizon_y], fill=(60, 74, 96))
+        for wx in (120, 620, 1120):
+            draw.rounded_rectangle([wx, 260, wx + 320, 760], radius=12, fill=(96, 120, 150), outline=(30, 41, 59), width=14)
+        draw.rectangle([0, horizon_y, bw, bh], fill=(52, 58, 70))
+        for sx_ in (180, 900):
+            draw.rounded_rectangle([sx_, 1220, sx_ + 460, 1560], radius=40, fill=(148, 60, 60), outline=(74, 30, 30), width=10)
 
     elif "kitchen" in setting:
         draw.rectangle([0, horizon_y, bw, bh], fill=ground_c)
@@ -490,9 +522,14 @@ def render_closeup_insert(
         d.rounded_rectangle([px1, py1, px2, py2], radius=64, fill=(15, 23, 42), outline=(71, 85, 105), width=12)
         d.rounded_rectangle([px1 + 24, py1 + 36, px2 - 24, py2 - 36], radius=46, fill=(236, 229, 221))
         d.rounded_rectangle([px1 + 24, py1 + 36, px2 - 24, py1 + 150], radius=36, fill=(7, 94, 84))
-        d.text((cx, py1 + 92), raw_main[:22], font=font_ml_sub, fill=(255, 255, 255), anchor="mm")
-        d.rounded_rectangle([px1 + 54, py1 + 200, px2 - 120, py1 + 360], radius=24, fill=(255, 255, 255), outline=(203, 213, 225), width=3)
-        d.text((px1 + 80, py1 + 240), "ഹായ്, എല്ലാവർക്കും സുഖമാണോ?", font=font_ml_sub, fill=(15, 23, 42), anchor="la")
+        header = strip_unsupported_glyphs(insert_spec.get("header", "")) or raw_main
+        d.text((cx, py1 + 92), header[:22], font=font_ml_sub, fill=(255, 255, 255), anchor="mm")
+        incoming = strip_unsupported_glyphs(insert_spec.get("incoming_text", ""))
+        if incoming:
+            d.rounded_rectangle([px1 + 54, py1 + 200, px2 - 120, py1 + 360], radius=24, fill=(255, 255, 255), outline=(203, 213, 225), width=3)
+            in_lines = textwrap.fill(incoming, width=18).split("\n")[:2]
+            for li, ln_ in enumerate(in_lines):
+                d.text((px1 + 80, py1 + 228 + li * 56), ln_, font=font_ml_sub, fill=(15, 23, 42), anchor="la")
         if raw_sub:
             d.rounded_rectangle([px1 + 110, py1 + 410, px2 - 54, py1 + 610], radius=24, fill=(220, 248, 198), outline=(134, 239, 172), width=3)
             wrapped = textwrap.fill(raw_sub, width=20)
@@ -1101,6 +1138,8 @@ def render_full_body_character(
             beard_c = blend_rgb(skin_rgb, hair_rgb, 0.72) if beard == "stubble" else hair
             d.pieslice([head_cx - 98 * s, head_cy + 12 * s, head_cx + 98 * s, head_cy + 118 * s], start=15, end=165, fill=beard_c)
 
+        skin_hi = blend_rgb(skin_rgb, (255, 255, 255), 0.22)
+        d.ellipse([head_cx - 74 * s, head_cy - 92 * s, head_cx - 22 * s, head_cy - 30 * s], fill=skin_hi)
         cheek_rgb = (238, 108, 118) if emotion in ("happy", "laughing", "surprised") else (232, 128, 128)
         cheek_fill = blend_rgb(skin_rgb, cheek_rgb, 0.25)
         d.ellipse([head_cx - 78 * s, head_cy + 18 * s, head_cx - 42 * s, head_cy + 42 * s], fill=cheek_fill)
@@ -1168,6 +1207,7 @@ def render_full_body_character(
                 look_y = 6 * s if action in ("point_ground", "bend_pickup", "cook_stir", "hold_item", "pat_head") else 0
                 d.ellipse([ex - 11 * s + look_x, eye_y - 12 * s + look_y, ex + 11 * s + look_x, eye_y + 12 * s + look_y], fill=(24, 22, 32, 255))
                 d.ellipse([ex - 5 * s + look_x, eye_y - 8 * s + look_y, ex + 2 * s + look_x, eye_y - 1 * s + look_y], fill=(255, 255, 255, 255))
+                d.ellipse([ex + 3 * s + look_x, eye_y - 15 * s + look_y, ex + 7 * s + look_x, eye_y - 11 * s + look_y], fill=(255, 255, 255, 255))
 
         if accessory == "glasses" or age_group == "elderly":
             d.ellipse([head_cx - 72 * s, eye_y - 30 * s, head_cx - 12 * s, eye_y + 30 * s], outline=(30, 30, 38, 255), width=5 * s)
@@ -1468,60 +1508,6 @@ def draw_end_screen_overlay(
     return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
 
 
-def generate_soft_bgm_and_sfx(timeline: list, total_seconds: float, bgm_wav_path: str):
-    sr = 24000
-    n_samples = int(total_seconds * sr)
-    t = np.linspace(0, total_seconds, n_samples, endpoint=False)
-
-    notes = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 392.00, 329.63]
-    beat_dur = 0.65
-    audio = np.zeros(n_samples, dtype=np.float32)
-
-    num_beats = int(total_seconds / beat_dur) + 1
-    for i in range(num_beats):
-        start_idx = int(i * beat_dur * sr)
-        end_idx = min(n_samples, int((i + 1.4) * beat_dur * sr))
-        if start_idx >= n_samples:
-            break
-        seg_t = np.arange(end_idx - start_idx, dtype=np.float32) / sr
-        freq = notes[i % len(notes)]
-        env = np.exp(-3.2 * seg_t) * (1.0 - np.exp(-40.0 * seg_t))
-        tone = (np.sin(2 * np.pi * freq * seg_t) + 0.25 * np.sin(4 * np.pi * freq * seg_t)) * env
-        audio[start_idx:end_idx] += tone * 0.042
-
-    audio += 0.014 * np.sin(2 * np.pi * 130.81 * t)
-
-    cursor_sec = 0.0
-    for sc, env_frames in timeline:
-        sc_dur = len(env_frames) / float(FPS)
-        sfx = str(sc.get("sfx", "none")).lower().strip()
-        s_idx = int(cursor_sec * sr)
-        if sfx in ("bell", "alarm", "chime") and s_idx < n_samples:
-            dur_s = min(n_samples - s_idx, int(0.8 * sr))
-            st = np.arange(dur_s, dtype=np.float32) / sr
-            bell = (np.sin(2 * np.pi * 880.0 * st) + 0.5 * np.sin(2 * np.pi * 1760.0 * st)) * np.exp(-4.5 * st)
-            audio[s_idx:s_idx + dur_s] += bell * 0.09
-        elif sfx == "pop" and s_idx < n_samples:
-            dur_s = min(n_samples - s_idx, int(0.18 * sr))
-            st = np.arange(dur_s, dtype=np.float32) / sr
-            sweep = np.sin(2 * np.pi * (320.0 + 900.0 * st) * st) * np.exp(-18.0 * st)
-            audio[s_idx:s_idx + dur_s] += sweep * 0.11
-        elif sfx == "splash" and s_idx < n_samples:
-            dur_s = min(n_samples - s_idx, int(0.65 * sr))
-            st = np.arange(dur_s, dtype=np.float32) / sr
-            rng = np.random.default_rng(7)
-            noise = rng.normal(0, 1, dur_s).astype(np.float32) * np.exp(-5.0 * st)
-            audio[s_idx:s_idx + dur_s] += noise * 0.06
-        cursor_sec += sc_dur
-
-    pcm16 = np.clip(audio * 32767.0, -32768, 32767).astype(np.int16)
-    with wave.open(bgm_wav_path, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(sr)
-        w.writeframes(pcm16.tobytes())
-
-
 def render_cartoon_video(
     scenes: list,
     temp_dir: str,
@@ -1541,61 +1527,13 @@ def render_cartoon_video(
     font_ml_big = load_malayalam_font(54)
     font_latin_big = load_latin_font(68)
 
-    master_voice_wav = os.path.join(temp_dir, "master_voice.wav")
-    sr = 24000
-    # Tight 0.08s natural breath between scenes (no long empty gaps)
-    pause_samples = np.zeros(int(sr * 0.08), dtype=np.int16)
-    all_pcm = []
-    timeline = []
+    require_malayalam_font()
 
-    for sc in scenes:
-        wav_path = sc["wav_path"]
-        with wave.open(wav_path, "rb") as w:
-            frames = w.readframes(w.getnframes())
-        pcm = np.frombuffer(frames, dtype=np.int16)
-        envelope = extract_lip_sync_envelope(wav_path, fps=FPS)
-        extra_frames = int(round(0.08 * FPS))
-        full_env = envelope + [0.0] * extra_frames
-        timeline.append((sc, full_env))
-        all_pcm.append(pcm)
-        all_pcm.append(pause_samples)
+    # Frame-exact audio: every scene is padded to whole video frames (see audio_timeline.py)
+    entries, master_voice_wav, bgm_wav, total_duration = build_timeline(scenes, temp_dir)
+    timeline = [(e["scene"], e["env"]) for e in entries]
+    writer = FrameWriter(output_mp4, master_voice_wav, bgm_wav)
 
-    combined_pcm = np.concatenate(all_pcm)
-    with wave.open(master_voice_wav, "wb") as w_out:
-        w_out.setnchannels(1)
-        w_out.setsampwidth(2)
-        w_out.setframerate(sr)
-        w_out.writeframes(combined_pcm.tobytes())
-
-    total_duration = len(combined_pcm) / float(sr)
-    bgm_wav = os.path.join(temp_dir, "bgm.wav")
-    generate_soft_bgm_and_sfx(timeline, total_duration + 0.5, bgm_wav)
-
-    ffmpeg_cmd = [
-        "ffmpeg",
-        "-y",
-        "-f", "rawvideo",
-        "-vcodec", "rawvideo",
-        "-s", f"{WIDTH}x{HEIGHT}",
-        "-pix_fmt", "rgb24",
-        "-r", str(FPS),
-        "-i", "-",
-        "-i", master_voice_wav,
-        "-i", bgm_wav,
-        "-filter_complex", "[1:a]volume=1.0[v];[2:a]volume=0.24[b];[v][b]amix=inputs=2:duration=first:dropout_transition=2[aout]",
-        "-map", "0:v",
-        "-map", "[aout]",
-        "-c:v", "libx264",
-        "-preset", "medium",
-        "-crf", "20",
-        "-pix_fmt", "yuv420p",
-        "-c:a", "aac",
-        "-b:a", "192k",
-        "-shortest",
-        output_mp4,
-    ]
-
-    proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE)
     bg_cache = {}
     global_frame = 0
     total_scenes = len(timeline)
@@ -1687,7 +1625,8 @@ def render_cartoon_video(
                             d_sp = ImageDraw.Draw(frame)
                             d_sp.line([(0, p_i * panel_h), (WIDTH, p_i * panel_h)], fill=(15, 23, 42), width=10)
                 else:
-                    base_zoom = 1.22 if shot == "medium" else 1.0
+                    is_close = shot == "close"
+                    base_zoom = 1.22 if shot == "medium" else (1.45 if is_close else 1.0)
                     zoom = base_zoom + 0.05 * ease
                     crop_w = int(WIDTH / zoom)
                     crop_h = int(HEIGHT / zoom)
@@ -1708,7 +1647,7 @@ def render_cartoon_video(
                         (WIDTH, HEIGHT), resample=Image.Resampling.BILINEAR
                     )
 
-                    char_mult = 1.20 if shot == "medium" else 0.96
+                    char_mult = 1.20 if shot == "medium" else (1.70 if is_close else 0.96)
                     ground_foot_y = 2040 if shot == "medium" else 1715
                     if active_action == "wake_up_bed":
                         ground_foot_y = 1620
@@ -1821,6 +1760,8 @@ def render_cartoon_video(
                                 paste_x = (-10 if shot == "medium" else 20) + walk_offset
 
                             paste_y = ground_foot_y - int(1210 * scale)
+                            if is_close:
+                                paste_y = 760 - int((l_head_top + 150) * scale)
                             frame.paste(l_resized, (paste_x, paste_y), l_resized)
                             left_hand_screen = (paste_x + int(l_hand[0] * scale), paste_y + int(l_hand[1] * scale))
 
@@ -1932,13 +1873,10 @@ def render_cartoon_video(
                 if sc_idx == total_scenes - 1 and end_screen_text and progress > 0.45:
                     frame = draw_end_screen_overlay(frame, end_screen_text, font_end_title, font_end_sub)
 
-                proc.stdin.write(frame.tobytes())
+                writer.write(frame.tobytes())
                 global_frame += 1
 
-        proc.stdin.close()
-        ret = proc.wait()
-        if ret != 0:
-            raise RuntimeError(f"FFmpeg encoding failed with exit code {ret}")
+        writer.close()
     except Exception:
-        proc.kill()
+        writer.abort()
         raise
