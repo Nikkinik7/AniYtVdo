@@ -41,6 +41,8 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install -r requirements.txt
+          # speech-to-text check of every Malayalam line (optional: the pipeline runs without it)
+          pip install -r requirements-voice-qa.txt || echo "voice QA unavailable; continuing"
 
       - name: Compile check
         run: python -m py_compile main.py gemini_router.py animator_2d.py explainer_diagram.py audio_timeline.py youtube_uploader.py
